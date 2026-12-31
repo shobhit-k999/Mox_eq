@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_bg_default">#000000</color>
+    <color name="ic_bg_swiss">#FFFFFF</color>
+    <color name="ic_bg_amber">#25272B</color>
+    <color name="ic_bg_graphite">#101214</color>
+    <color name="ic_bg_glass">#080E20</color>
+    <color name="ic_bg_bubble">#000000</color>
+</resources>

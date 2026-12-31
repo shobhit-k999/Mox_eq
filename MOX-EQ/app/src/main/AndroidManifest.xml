@@ -1,0 +1,70 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Output-mix analysis (Visualizer), microphone analysis and playback capture. Requested only when the user turns one of them on. -->
+    <!-- Optional. Granted only through Shizuku or ADB; lets the app find players' audio sessions. -->
+    <uses-permission android:name="android.permission.DUMP" />
+    <!-- Only for reading this app's releases and messages from GitHub. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application android:name=".MoxApp" android:label="MOX-EQ" android:icon="@mipmap/ic_launcher_default" android:roundIcon="@mipmap/ic_launcher_default"
+        android:allowBackup="false" android:supportsRtl="true"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+        <!-- Rotation is handled in place, so turning to landscape (full-screen visuals) does not restart the app. -->
+        <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
+        <activity-alias android:name=".IconDefault" android:targetActivity=".MainActivity" android:enabled="true" android:exported="true"
+            android:label="MOX-EQ" android:icon="@mipmap/ic_launcher_default" android:roundIcon="@mipmap/ic_launcher_default">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IconSwiss" android:targetActivity=".MainActivity" android:enabled="false" android:exported="true"
+            android:label="MOX-EQ" android:icon="@mipmap/ic_launcher_swiss" android:roundIcon="@mipmap/ic_launcher_swiss">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IconAmber" android:targetActivity=".MainActivity" android:enabled="false" android:exported="true"
+            android:label="MOX-EQ" android:icon="@mipmap/ic_launcher_amber" android:roundIcon="@mipmap/ic_launcher_amber">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IconGraphite" android:targetActivity=".MainActivity" android:enabled="false" android:exported="true"
+            android:label="MOX-EQ" android:icon="@mipmap/ic_launcher_graphite" android:roundIcon="@mipmap/ic_launcher_graphite">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IconGlass" android:targetActivity=".MainActivity" android:enabled="false" android:exported="true"
+            android:label="MOX-EQ" android:icon="@mipmap/ic_launcher_glass" android:roundIcon="@mipmap/ic_launcher_glass">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IconBubble" android:targetActivity=".MainActivity" android:enabled="false" android:exported="true"
+            android:label="MOX-EQ" android:icon="@mipmap/ic_launcher_bubble" android:roundIcon="@mipmap/ic_launcher_bubble">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+        </activity-alias>
+        <service android:name=".engine.MoxService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps user-enabled audio equalizer effects attached to the audio output while other apps play music." />
+        </service>
+        <service android:name=".engine.EngineService" android:exported="false" android:foregroundServiceType="mediaProjection" />
+        <service android:name=".engine.PowerTile" android:exported="true" android:label="MOX-EQ" android:icon="@drawable/ic_mox"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+        </service>
+        <service android:name=".core.MoxListener" android:exported="true" android:label="MOX-EQ now playing"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>
+        </service>
+        <receiver android:name=".engine.ActionReceiver" android:exported="false" />
+        <receiver android:name=".engine.SessionReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.media.action.OPEN_AUDIO_EFFECT_CONTROL_SESSION" />
+                <action android:name="android.media.action.CLOSE_AUDIO_EFFECT_CONTROL_SESSION" />
+            </intent-filter>
+        </receiver>
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/share_paths" />
+        </provider>
+    </application>
+</manifest>
