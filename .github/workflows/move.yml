@@ -1,0 +1,17 @@
+name: Move to root
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  move:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          shopt -s dotglob
+          for f in MOX-EQ/*; do git mv -f "$f" .; done
+          sed -i 's/ -p MOX-EQ//' BUILD_INSTRUCTIONS.md
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git commit -am "Move project to root"
+          git push
