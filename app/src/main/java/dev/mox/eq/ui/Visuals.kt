@@ -46,6 +46,9 @@ class VizData {
     val history = Array(64) { FloatArray(64) }          // oldest first
     var bass = 0f; var mid = 0f; var high = 0f; var beat = 0f; var time = 0f; var travel = 0f
     var snare = 0f; var hat = 0f
+    /** Seconds since each of the last four kicks, newest first. */
+    val kicks = floatArrayOf(9f, 9f, 9f, 9f)
+    var lod = 1f
     private var peak = .5f
     private val binPeak = FloatArray(64)
     private val previous = FloatArray(64)
@@ -84,15 +87,19 @@ class VizData {
         fun rise(from: Int, to: Int): Float { var s = 0f; for (i in from until to) s += max(0f, raw[i] - previous[i]); return s / (to - from) }
         val rises = floatArrayOf(rise(0, 10), rise(14, 40), rise(42, 64))
         raw.copyInto(previous)
+        for (k in 0 until 4) kicks[k] = min(9f, kicks[k] + dt)
         val decay = dt * 4f
         kickHit = max(0f, kickHit - decay); snareHit = max(0f, snareHit - decay); hatHit = max(0f, hatHit - decay * 1.4f)
         if (live) {
-            if (rises[0] > usual[0] * 1.7f + .012f) kickHit = 1f
+            if (rises[0] > usual[0] * 1.7f + .012f) {
+                kickHit = 1f
+                if (kicks[0] > .18f) { for (k in 3 downTo 1) kicks[k] = kicks[k - 1]; kicks[0] = 0f }
+            }
             if (rises[1] > usual[1] * 1.6f + .010f) snareHit = 1f
             if (rises[2] > usual[2] * 1.6f + .008f) hatHit = 1f
         }
         // What the pictures see swells up and settles back, so a hit never appears as a jump.
-        fun glide(now: Float, to: Float) = now + (to - now) * min(1f, dt * if (to > now) 14f else 5f)
+        fun glide(now: Float, to: Float) = now + (to - now) * min(1f, dt * if (to > now) 22f else 6f)
         beat = glide(beat, kickHit); snare = glide(snare, snareHit); hat = glide(hat, hatHit)
         for (k in 0 until 3) usual[k] += (rises[k] - usual[k]) * min(1f, dt * 2.5f)
         var low = 0f; var top = 0f
@@ -125,7 +132,8 @@ class VizData {
                 history[r][i] = (level[i] * e + 0.16f * sin(u * 23f + r * 0.35f) + 0.05f * sin(u * 57f - r * 0.9f)).coerceIn(0f, 1f)
             }
         }
-        time = 9.3f; travel = 14.2f; bass = .8f; mid = .55f; high = .4f; beat = .55f; snare = .3f; hat = .3f
+        time = 9.3f; travel = 14.2f; bass = .8f; mid = .55f; high = .4f; beat = .4f; snare = .3f; hat = .3f
+        kicks[0] = .12f; kicks[1] = .6f; kicks[2] = 1.2f
         pack()
     }
 
@@ -469,13 +477,17 @@ uniform float high;
 uniform float beat;
 uniform float snare;
 uniform float hat;
+uniform float4 kicks;
+uniform float lod;
 float spec(float x) { return data.eval(float2(clamp(x, 0.0, 1.0) * 63.0 + 0.5, 0.5)).r; }
 float wave(float x) { return data.eval(float2(clamp(x, 0.0, 1.0) * 63.0 + 0.5, 1.5)).r * 2.0 - 1.0; }
 float past(float x, float row) { return data.eval(float2(clamp(x, 0.0, 1.0) * 63.0 + 0.5, 2.5 + clamp(row, 0.0, 31.0))).r; }
 float ease(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
 float3 neon(float t) { return 0.5 + 0.5 * cos(6.28318 * (float3(t) + float3(0.0, 0.33, 0.67))); }
 float hash(float2 q) { return fract(sin(dot(q, float2(12.9898, 78.233))) * 43758.5453); }
-float2 centred(float2 p) { return (p - size * 0.5) / min(size.x, size.y); }
+float pulse(float r, float age) { float d = (r - age * 0.9) * 11.0; return exp(-d * d) * exp(-age * 2.2); }
+float ripple(float r) { return pulse(r, kicks.x) + pulse(r, kicks.y) + pulse(r, kicks.z) + pulse(r, kicks.w); }
+float2 centred(float2 p) { float2 c = (p - size * 0.5) / min(size.x, size.y); return c * (1.0 - 0.055 * beat - 0.07 * ripple(length(c))); }
 half4 light(float3 c) { float3 m = 1.0 - exp(-c * 1.8); return half4(m.r, m.g, m.b, 1.0); }
 """
 
@@ -658,36 +670,13 @@ half4 main(float2 p) {
         float x = (uv.x - 0.5) / wide + 0.5;
         float side = ease(0.04, 0.4, abs(x - 0.5));
         float level = past(abs(x - 0.5) * 1.8, float(i) + 2.0);
-        float lift = (level * level * (0.35 + side) + 0.05 * sin(x * 23.0 + float(i) * 1.3 + travel)) * (0.05 + 0.2 * depth);
+        float lift = (level * level * (0.35 + side) + 0.05 * sin(x * 23.0 + float(i) * 1.3 + travel)) * (0.05 + 0.2 * depth) + 0.09 * ripple(abs(x - 0.5) * 1.4) * depth;
         float y = base - lift;
         float d = uv.y - y;
         if (d > 0.0) col *= 0.35;
         float3 tint = mix(float3(0.65, 0.1, 1.0), float3(0.0, 0.95, 0.9), f);
         col += tint * (0.0011 / (abs(d) + 0.0012)) * (0.25 + 0.75 * f);
     }
-    return light(col);
-}
-"""
-
-private const val PLASMA_ORBS = HEAD + """
-half4 main(float2 p) {
-    float2 uv = centred(p);
-    float field = 0.0;
-    float3 tint = float3(0.0);
-    for (int i = 0; i < 7; i++) {
-        float f = float(i);
-        float level = spec(f / 8.0);
-        float2 c = float2(sin(travel * (0.23 + 0.03 * f) + f * 2.1) * (0.22 + 0.06 * f), cos(travel * (0.19 + 0.025 * f) + f * 1.3) * (0.16 + 0.025 * f));
-        float2 d = uv - c;
-        float s = (0.0025 + 0.006 * level) / (dot(d, d) + 0.0008);
-        field += s;
-        tint += neon(f * 0.13 + 0.45 + time * 0.025) * s;
-    }
-    tint = tint / (field + 0.001);
-    float edge = 0.03 / (abs(field - 1.0) + 0.04);
-    float bands = 0.5 + 0.5 * sin(field * 11.0 - travel * 2.0);
-    float3 col = tint * (edge * 1.1 + ease(0.9, 1.6, field) * (0.25 + 0.35 * bands) + field * 0.1 * bands);
-    col *= ease(1.4, 0.3, length(uv));
     return light(col);
 }
 """
@@ -717,21 +706,285 @@ half4 main(float2 p) {
 }
 """
 
-private const val SILK_FLOW = HEAD + """
+private const val RIPPLE_DISC = HEAD + """
+half4 main(float2 p) {
+    float2 uv = (p - size * 0.5) / min(size.x, size.y);
+    uv.y = uv.y - 0.04;
+    uv = uv / (1.0 + 0.45 * uv.y);
+    float tilt = 0.40;
+    float3 col = float3(0.0);
+    for (int i = 0; i < 38; i++) {
+        float f = float(i);
+        float R = 0.028 + f * 0.0245;
+        float row = 31.0 - R * 31.0;
+        float level = past(0.07, row) * 0.55 + past(0.3, row) * 0.45;
+        float h = 0.17 * level * level * (1.1 - 0.5 * R) + 0.09 * ripple(R);
+        float count = floor(R * 210.0) + 8.0;
+        float stepA = 6.28318 / count;
+        float a = atan((uv.y + h) / tilt, uv.x);
+        float cell = floor(a / stepA);
+        float aa = (cell + 0.5) * stepA;
+        float wob = 0.035 * spec(abs(sin(aa * 2.0 + f * 0.21))) * sin(aa * 6.0 + travel);
+        float2 pos = float2(R * cos(aa), R * sin(aa) * tilt - h - wob);
+        float2 d = uv - pos;
+        float s = 0.0036 + 0.0050 * level;
+        float dd = dot(d, d);
+        float glow = exp(-dd / (s * s)) + 0.10 * s * s / (dd + s * s * 0.4);
+        float pick = hash(float2(f, mod(cell, count)));
+        float3 tint = mix(float3(0.10, 0.22, 1.0), float3(0.75, 0.85, 1.0), ease(0.03, 0.14, h));
+        if (pick > 0.78) tint = float3(1.0, 0.62, 0.06);
+        col += tint * glow * (0.40 + 1.5 * h / 0.17);
+        float stem = ease(0.0022, 0.0004, abs(d.x)) * step(0.0, d.y) * ease(h + wob + 0.001, 0.0, d.y);
+        col += tint * stem * 0.22;
+    }
+    col *= ease(1.25, 0.45, length(float2(uv.x * 0.9, uv.y * 1.7)));
+    return light(col);
+}
+"""
+
+private const val NEON_SPHERE = HEAD + """
 half4 main(float2 p) {
     float2 uv = centred(p);
-    float2 q = uv * 2.2;
+    float r = length(uv) + 0.0001;
+    float ang = atan(uv.y, uv.x) / 6.28318 + 0.5;
+    float sp = spec(abs(fract(ang * 3.0 + time * 0.03) - 0.5) * 1.6);
+    float R = 0.30 + 0.035 * bass + 0.03 * beat + 0.055 * sp * sp * hash(float2(floor(ang * 42.0), 3.0));
     float3 col = float3(0.0);
-    float t = travel * 0.18;
-    for (int i = 0; i < 6; i++) {
-        float f = float(i);
-        q = q + float2(sin(q.y * 1.6 + t + f) * 0.33, cos(q.x * 1.3 - t * 1.2 + f * 1.7) * 0.33);
-        float level = spec(f / 7.0);
-        float d = abs(sin(q.x * 1.1 + q.y * 0.9 + f * 0.8));
-        col += neon(0.52 + f * 0.085 + 0.08 * sin(time * 0.11)) * pow(1.0 - d, 7.0 - 3.0 * level) * (0.18 + 0.4 * level);
+    float cy = cos(travel * 0.17);
+    float sy = sin(travel * 0.17);
+    float cx = cos(0.5 + 0.2 * sin(time * 0.23));
+    float sx = sin(0.5 + 0.2 * sin(time * 0.23));
+    if (r < R) {
+        float zz = sqrt(R * R - r * r);
+        for (int s = 0; s < 2; s++) {
+            float side = 1.0 - 2.0 * float(s);
+            float3 n0 = float3(uv.x, uv.y, zz * side) / R;
+            float3 n1 = float3(n0.x, n0.y * cx - n0.z * sx, n0.y * sx + n0.z * cx);
+            float3 n = float3(n1.x * cy - n1.z * sy, n1.y, n1.x * sy + n1.z * cy);
+            float web = 0.0;
+            for (int k = 0; k < 6; k++) {
+                float g = float(k);
+                float u = mod(g, 2.0) * 2.0 - 1.0;
+                float3 ax = float3(0.0, 0.526 * u, 0.851);
+                if (g > 1.5) ax = float3(0.526 * u, 0.851, 0.0);
+                if (g > 3.5) ax = float3(0.851, 0.0, 0.526 * u);
+                float l = abs(fract(dot(n, ax) * 2.2) - 0.5);
+                web += 0.0045 / (0.5 - l + 0.006);
+            }
+            float3 tint = mix(float3(0.05, 0.95, 0.9), float3(0.85, 0.15, 1.0), ease(-0.7, 0.7, n.y + 0.3 * sin(n.x * 3.0 + time)));
+            col += tint * web * (s == 0 ? 0.65 : 0.22) * (0.65 + 0.8 * sp);
+        }
+        col += float3(0.15, 0.5, 1.0) * pow(r / R, 6.0) * 0.5;
     }
-    col *= ease(1.35, 0.1, length(uv));
+    for (int j = 0; j < 3; j++) {
+        if (float(j) <= 2.0 * lod + 0.1) {
+        float g = float(j);
+        float n = 70.0 + g * 37.0;
+        float id = floor(ang * n);
+        float h = hash(float2(id, g + 1.0));
+        float level = spec(fract(h * 3.7) * 0.8);
+        float head = R + fract(h * 9.0 + travel * (0.10 + 0.08 * h)) * (0.30 + 0.25 * level);
+        float len = 0.03 + 0.14 * level * level;
+        float tail = clamp(1.0 - (head - r) / len, 0.0, 1.0) * step(r, head) * step(R, r);
+        float thin = ease(0.42, 0.06, abs(fract(ang * n) - 0.5));
+        float3 tint = h > 0.5 ? float3(0.1, 0.85, 1.0) : float3(0.9, 0.2, 1.0);
+        col += tint * tail * thin * (0.25 + 1.4 * level) * ease(1.0, 0.4, r);
+    }
+    }
+    col += float3(0.25, 0.7, 1.0) * (0.004 / (abs(r - R) + 0.012)) * (0.4 + 0.6 * bass);
     return light(col);
+}
+"""
+
+private const val STARBURST = HEAD + """
+half4 main(float2 p) {
+    float2 uv = centred(p);
+    float2 q = float2(uv.x * 0.9 + uv.y * 0.44, (uv.y * 0.9 - uv.x * 0.44) * 1.45);
+    float r = length(q) + 0.0001;
+    float a = atan(q.y, q.x);
+    float swirl = a + log(r + 0.04) * (1.1 + 0.5 * sin(time * 0.13)) - travel * 0.13;
+    float3 col = float3(0.0);
+    for (int j = 0; j < 2; j++) {
+        if (j == 0 || lod > 0.5) {
+        float g = float(j);
+        float arms = 24.0 + g * 12.0;
+        float t = swirl / 6.28318 * arms + g * 0.5;
+        float da = (fract(t) - 0.5) * 6.28318 / arms * r;
+        float m = log(r) * 13.0 - travel * 2.2 + g * 0.5;
+        float dm = (fract(m) - 0.5) * r / 13.0;
+        float level = past(fract(mod(floor(t), arms) / arms * 2.0), 31.0 - clamp(r * 26.0, 0.0, 30.0));
+        float s = r * (0.012 + 0.018 * level) + 0.0012;
+        float dd = da * da + dm * dm;
+        float dotg = exp(-dd / (s * s)) + 0.22 * s * s / (dd + s * s);
+        float3 tint = neon(floor(m) * 0.085 + g * 0.4);
+        col += tint * dotg * (0.35 + 2.2 * level * level) * (1.0 - 0.45 * g);
+        col += tint * exp(-da * da / (s * s * 0.25)) * 0.07 * level;
+    }
+    }
+    col *= ease(1.4, 0.35, r);
+    col += float3(1.0, 0.9, 0.05) * (0.0022 * (1.0 + 2.5 * bass) / (r * r + 0.004)) * 0.5;
+    col += float3(0.05, 0.0, 0.16) * ease(1.3, 0.0, r);
+    return light(col);
+}
+"""
+
+private const val VORTEX = HEAD + """
+half4 main(float2 p) {
+    float2 uv = centred(p);
+    float2 q = float2(uv.x * 0.8, (abs(uv.y) - 0.24) * 1.9);
+    float r = length(q) + 0.0001;
+    float a = atan(q.y, q.x) / 6.28318;
+    float spiral = r * 10.0 - a * 2.0 - travel * 0.75;
+    float3 col = float3(0.0);
+    for (int j = 0; j < 2; j++) {
+        if (j == 0 || lod > 0.5) {
+        float g = float(j);
+        float band = floor(spiral - g);
+        float inside = spiral - band;
+        float n = 150.0 + g * 83.0;
+        float id = floor(a * n);
+        float h = hash(float2(mod(id, n), mod(band, 64.0) + g * 7.0));
+        float level = spec(abs(fract(a * 2.0) - 0.5) * 1.3 + 0.1 * h);
+        float tall = 0.25 + 1.55 * level * h + 0.7 * ripple(r);
+        float u = inside / tall;
+        float thin = ease(0.5, 0.05, abs(fract(a * n) - 0.5));
+        float needle = step(u, 1.0) * thin * (1.0 - u * 0.75);
+        float3 tint = mix(float3(0.06, 0.16, 1.0), float3(0.0, 0.9, 0.85), ease(0.15, 0.75, r + 0.2 * h));
+        tint = mix(tint, float3(0.35, 1.0, 0.3), ease(0.7, 1.15, r));
+        col += tint * needle * (0.4 + 1.1 * level);
+        col += tint * step(u, 1.0) * ease(0.12, 0.0, abs(u - 0.93)) * 0.35;
+    }
+    }
+    col *= ease(0.02, 0.18, r) * ease(1.6, 0.5, r);
+    col += float3(0.1, 0.5, 1.0) * exp(-r * 13.0) * (0.4 + 0.7 * bass);
+    return light(col);
+}
+"""
+
+private const val SPECTRUM_HALO = HEAD + """
+half4 main(float2 p) {
+    float2 uv = centred(p);
+    uv.y = uv.y - 0.10;
+    float tilt = 0.30;
+    float R = 0.66 + 0.02 * beat;
+    float3 col = float3(0.0);
+    float2 g = float2(uv.x, uv.y / tilt);
+    float re = length(g);
+    float ga = atan(g.y, g.x);
+    float wavy = re * 17.0 - travel * 1.3 + 0.6 * sin(ga * 7.0 + travel) * spec(abs(sin(ga * 1.5)));
+    float line = 0.035 / (abs(fract(wavy) - 0.5) + 0.06);
+    float3 base = neon(ga / 6.28318 + time * 0.02);
+    col += base * line * 0.22 * ease(1.45, 0.75, re) * ease(0.08, 0.45, re) * (0.5 + spec(clamp(re - 0.4, 0.0, 1.0)));
+    if (abs(uv.x) < R) {
+        float ex = uv.x / R;
+        float yy = sqrt(1.0 - ex * ex) * R * tilt;
+        for (int s = 0; s < 2; s++) {
+            float side = s == 0 ? -1.0 : 1.0;
+            float a = atan(side * sqrt(1.0 - ex * ex), ex);
+            for (int j = 0; j < 2; j++) {
+        if (j == 0 || lod > 0.5) {
+                float fj = float(j);
+                float n = 95.0 + fj * 60.0;
+                float slot = a / 6.28318 * n;
+                float h = hash(float2(mod(floor(slot), n), fj));
+                float level = spec(abs(sin(a * 1.5 + fj * 0.4 + time * 0.07)));
+                float tall = (0.01 + 0.34 * level * level * (0.25 + 0.75 * h * h) + 0.10 * ripple(abs(sin(a * 0.5)))) * (s == 0 ? 0.85 : 1.1);
+                float up = side * yy - uv.y;
+                float inside = step(0.0, up) * step(up, tall);
+                float thin = ease(0.46, 0.08, abs(fract(slot) - 0.5));
+                float3 tint = neon(a / 6.28318 + time * 0.02 + 0.08 * up / (tall + 0.001));
+                col += tint * inside * thin * (0.35 + 0.9 * up / (tall + 0.001)) * (s == 0 ? 0.55 : 1.0);
+                col += tint * thin * exp(-abs(up - tall) * 170.0) * 0.8;
+                col += tint * step(up, 0.0) * ease(-0.12, 0.0, up) * thin * level * 0.30;
+            }
+    }
+            float edge = abs(uv.y - side * yy);
+            col += neon(a / 6.28318 + time * 0.02) * (0.0025 / (edge + 0.003)) * ease(0.07, 0.0, edge) * (0.4 + 0.7 * bass);
+        }
+    }
+    return light(col);
+}
+"""
+
+private const val ORBIT_STREAM = HEAD + """
+half4 main(float2 p) {
+    float2 uv = centred(p);
+    float3 col = float3(0.015, 0.008, 0.04);
+    float2 k = float2(uv.x + uv.y * 0.32, uv.y);
+    float cell = floor(k.x * 24.0);
+    float h = hash(float2(cell, 9.0));
+    float stick = ease(0.16, 0.04, abs(fract(k.x * 24.0) - 0.5)) * step(0.62, h);
+    float seg = step(0.42, fract(k.y * (4.0 + 5.0 * h) + h * 8.0 - travel * (0.25 + 0.3 * h)));
+    col += float3(0.9, 0.28, 0.12) * stick * seg * (0.10 + 0.55 * spec(h)) * ease(0.04, 0.3, abs(uv.y));
+    for (int i = 0; i < 9; i++) {
+        float f = float(i);
+        float x = fract(f / 9.0 - travel * 0.035) * 3.0 - 1.5;
+        float level = spec(fract(f * 0.137));
+        float rr = length(float2((uv.x - x) * 2.3, uv.y)) - (0.22 + 0.13 * level + 0.07 * ripple(abs(x)));
+        col += float3(0.48, 0.30, 0.85) * (0.0022 / (abs(rr) + 0.006) + 0.22 * exp(-rr * rr * 900.0)) * (0.5 + level);
+    }
+    for (int j = 0; j < 3; j++) {
+        float g = float(j);
+        float gap = 0.062 + 0.012 * g;
+        float u = uv.x / gap + travel * (1.1 + 0.4 * g) + g * 0.37;
+        float id = floor(u);
+        float x = (id + 0.5 - travel * (1.1 + 0.4 * g) - g * 0.37) * gap;
+        float level = past(fract(abs(x) * 0.55 + g * 0.2), 31.0 - clamp(abs(x) * 24.0, 0.0, 30.0));
+        float y = (g - 1.0) * 0.085 + 0.05 * sin(x * 4.0 + travel * 0.9 + g * 2.0) * (0.4 + level) + 0.05 * ripple(abs(x)) * (g - 1.0);
+        float s = (0.007 + 0.019 * level * level) * (g == 1.0 ? 1.2 : 0.85);
+        float d = length(uv - float2(x, y));
+        float3 tint = mix(float3(1.0, 0.55, 0.75), float3(0.75, 0.7, 1.0), hash(float2(id, g)));
+        col += tint * (ease(s, s * 0.7, d) * (0.45 + level) + s * s * 0.5 / (d * d + s * s) * (0.3 + level));
+    }
+    for (int c = 0; c < 10; c++) {
+        float f = float(c);
+        float h2 = hash(float2(f, 4.0));
+        float t = fract(h2 * 7.0 + travel * (0.10 + 0.07 * h2));
+        float2 dir = float2(0.90, -0.44);
+        float2 start = float2(-0.9 + 1.7 * hash(float2(f, 8.0)), 0.55 - 0.3 * h2);
+        float2 head = start + dir * t * 1.6;
+        float2 d = uv - head;
+        float along = d.x * dir.x + d.y * dir.y;
+        float across = abs(d.x * dir.y - d.y * dir.x);
+        float tail = clamp(1.0 + along / (0.10 + 0.22 * spec(h2)), 0.0, 1.0) * step(along, 0.0);
+        col += float3(1.0, 0.65, 0.3) * tail * tail * (0.0014 / (across + 0.0016)) * 0.9;
+    }
+    col += float3(0.6, 0.5, 1.0) * exp(-uv.y * uv.y * 60.0) * (0.10 + 0.25 * bass);
+    return light(col);
+}
+"""
+
+private const val FERRO_MANDALA = HEAD + """
+half4 main(float2 p) {
+    float2 uv = centred(p);
+    float r = length(uv) + 0.0001;
+    float wedge = 6.28318 / 12.0;
+    float a = abs(mod(atan(uv.y, uv.x) - travel * 0.04, wedge) - wedge * 0.5);
+    float2 q = float2(cos(a), sin(a)) * r;
+    float3 col = float3(0.0);
+    float level = spec(clamp(r * 1.1, 0.0, 1.0));
+    float zoom = log(r) * 3.0 - travel * 0.45;
+    float swell = zoom * 2.2 + 0.5 * sin(a * 36.0) * level;
+    float ring = abs(fract(swell) - 0.5);
+    float3 tint = mix(float3(0.0, 0.85, 0.6), float3(0.15, 0.3, 1.0), 0.5 + 0.5 * sin(zoom * 2.1));
+    tint = mix(tint, float3(1.0, 0.75, 0.1), ease(0.55, 1.0, sin(zoom * 1.3 + 2.0)));
+    col += tint * (0.028 / (ring + 0.05)) * (0.18 + 0.9 * level);
+    for (int k = 0; k < 3; k++) {
+        float f = float(k);
+        float turn = f * 1.0472 + time * 0.03;
+        float v = (q.x * cos(turn) + q.y * sin(turn)) * (17.0 + 4.0 * bass) - travel * 0.5;
+        col += tint * (0.006 / (abs(fract(v) - 0.5) + 0.03)) * (0.35 + level);
+    }
+    float2 c = float2(0.30 + 0.05 * bass, 0.0);
+    for (int m = 0; m < 3; m++) {
+        float f = float(m);
+        float d = abs(length(q - c * (1.0 + f * 0.75)) - (0.045 + 0.02 * f) - 0.04 * spec(0.2 + 0.25 * f));
+        col += mix(float3(0.9, 1.0, 0.4), float3(0.1, 1.0, 0.9), f * 0.5) * (0.0035 / (d + 0.0035));
+    }
+    col *= ease(1.3, 0.25, r) * ease(0.0, 0.07, r);
+    col += float3(0.3, 1.0, 0.7) * exp(-r * 22.0) * (0.4 + bass);
+    col = max(col - 0.05, 0.0);
+    return light(col * 0.9);
 }
 """
 
@@ -764,8 +1017,8 @@ half4 main(float2 p) {
     for (int i = 0; i < 9; i++) {
         float f = float(i);
         float level = spec(f / 10.0);
-        float ripple = sin(atan(uv.y, uv.x) * 8.0 + f * 0.8 + time * 0.3) * (0.014 + 0.02 * level);
-        float d = abs(r - 0.10 - f * 0.085 - ripple - 0.012 * sin(a * 40.0 + travel));
+        float wobble = sin(atan(uv.y, uv.x) * 8.0 + f * 0.8 + time * 0.3) * (0.014 + 0.02 * level);
+        float d = abs(r - 0.10 - f * 0.085 - wobble - 0.012 * sin(a * 40.0 + travel));
         float3 tone = mix(orange, green, ease(1.0, 3.0, f));
         col += tone * (px * 0.6 / (d + px)) * (0.10 + 0.55 * level);
     }
@@ -781,6 +1034,13 @@ half4 main(float2 p) {
 
 val VISUALS = listOf(
     Viz("Particle Waves", { particleWaves() }, null),
+    Viz("Ripple Disc", null, RIPPLE_DISC),
+    Viz("Neon Sphere", null, NEON_SPHERE),
+    Viz("Starburst", null, STARBURST),
+    Viz("Vortex", null, VORTEX),
+    Viz("Spectrum Halo", null, SPECTRUM_HALO),
+    Viz("Orbit Stream", null, ORBIT_STREAM),
+    Viz("Ferro Mandala", null, FERRO_MANDALA),
     Viz("Liquid Mirror", null, LIQUID_MIRROR),
     Viz("Reactor", null, REACTOR),
     Viz("Spike Halo", { spikeHalo() }, null, 105f, 96f, 38f),
@@ -793,8 +1053,6 @@ val VISUALS = listOf(
     Viz("Prism Strands", null, PRISM_STRANDS),
     Viz("Wire Waves", null, WIRE_WAVES),
     Viz("Light Rain", null, LIGHT_RAIN),
-    Viz("Plasma Orbs", null, PLASMA_ORBS),
-    Viz("Silk Flow", null, SILK_FLOW),
     Viz("Pulse Sphere", { pulseSphere() }, null, 195f, 220f, 40f),
     Viz("Solar Bloom", { solarBloom() }, null, 32f, 60f, 28f),
     Viz("Aurora Veil", { auroraVeil() }, null, 155f, 75f, 45f))
@@ -822,6 +1080,7 @@ private fun paintShader(shader: RuntimeShader, data: VizData, bitmap: Bitmap, wi
     shader.setFloatUniform("bass", data.bass); shader.setFloatUniform("mid", data.mid)
     shader.setFloatUniform("high", data.high); shader.setFloatUniform("beat", data.beat)
     shader.setFloatUniform("snare", data.snare); shader.setFloatUniform("hat", data.hat)
+    shader.setFloatUniform("kicks", data.kicks[0], data.kicks[1], data.kicks[2], data.kicks[3]); shader.setFloatUniform("lod", data.lod)
     true
 } catch (e: Exception) { AppLog.add(2, "Visual could not be drawn: ${e.message}", "UI"); false }
 
@@ -866,17 +1125,21 @@ fun VisualStage(modifier: Modifier = Modifier) {
     val stage = remember { if (Build.VERSION.SDK_INT >= 29) Stage() else null }
     var frame by remember { mutableIntStateOf(0) }
     // Full resolution while the phone keeps up; it steps down a little only when frames start arriving late.
-    var detail by remember(viz.name) { mutableFloatStateOf(1f) }
+    val quality = Prefs.visualQuality.coerceIn(0, 3)
+    val best = floatArrayOf(.5f, .66f, .82f, 1f)[quality]
+    val least = floatArrayOf(.4f, .48f, .58f, .85f)[quality]
+    data.lod = quality / 3f
+    var detail by remember(viz.name, quality) { mutableFloatStateOf(best) }
     DisposableEffect(Unit) { Analyzer.turbo = true; onDispose { Analyzer.turbo = false } }
-    LaunchedEffect(viz.name) {
+    LaunchedEffect(viz.name, quality) {
         var last = 0L; var average = .016f; var since = 0f
         while (true) withFrameNanos { now ->
             if (last != 0L) {
                 val dt = ((now - last) / 1e9f).coerceAtMost(.05f)
                 data.update(dt)
                 average += (dt - average) * .08f; since += dt
-                if (since > 1.2f && average > .0225f && detail > .62f) { detail -= .13f; since = 0f }
-                else if (since > 5f && average < .0175f && detail < .99f) { detail += .13f; since = 0f }
+                if (since > 1.2f && average > .0225f && detail > least) { detail = max(least, detail - .12f); since = 0f }
+                else if (since > 5f && average < .0175f && detail < best) { detail = min(best, detail + .12f); since = 0f }
             }
             last = now; frame++
         }
@@ -899,7 +1162,7 @@ fun VisualStage(modifier: Modifier = Modifier) {
         drawIntoCanvas { canvas ->
             val native = canvas.nativeCanvas
             if (Build.VERSION.SDK_INT >= 29 && stage != null && native.isHardwareAccelerated)
-                stage.draw(native, size.width.toInt(), size.height.toInt(), detail, bloom = shader == null, content = content)
+                stage.draw(native, size.width.toInt(), size.height.toInt(), detail, bloom = shader == null && quality > 0, content = content)
             else content(native, size.width.toInt(), size.height.toInt())
         }
     }

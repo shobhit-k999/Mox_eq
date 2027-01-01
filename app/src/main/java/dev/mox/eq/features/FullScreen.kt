@@ -233,6 +233,7 @@ private fun VisualPage(onClose: () -> Unit) {
     LaunchedEffect(controls, strip, touched) { if (controls && !strip) { delay(3500); controls = false } }
     Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { if (Full.picking) Full.picking = false else controls = !controls; touched++ } }) {
         VisualStage(Modifier.fillMaxSize())
+        if (!strip) MusicSyncHint(Modifier.align(Alignment.Center))
         if (!strip) Watermarks(Modifier.align(Alignment.BottomCenter))
         AnimatedVisibility(controls && !strip, Modifier.align(Alignment.TopStart).padding(start = 22.dp, top = 16.dp), enter = fadeIn(), exit = fadeOut()) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

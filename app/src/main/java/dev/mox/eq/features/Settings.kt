@@ -24,10 +24,11 @@ import dev.mox.eq.engine.*
 import dev.mox.eq.ui.*
 
 val CHANGELOG = """1.1.0
-- Smoother animation: beats swell and settle instead of flashing.
+- Visuals follow the music: kicks send waves through the picture, without flashing.
+- New visuals: Ripple Disc, Neon Sphere, Starburst, Vortex, Spectrum Halo, Orbit Stream, Ferro Mandala, Liquid Mirror, Reactor, Lotus, Solar Bloom and Aurora Veil.
 - Redesigned: Kaleidoscope, Light Rain, Prism Strands, Wire Waves, Hyper Tunnel and Galaxy.
-- New visuals: Liquid Mirror, Reactor, Lotus, Plasma Orbs, Silk Flow, Solar Bloom and Aurora Veil.
-- Random white sparks removed.
+- Visual quality setting: Low, Medium, High or Max.
+- Full screen now asks for the audio permission it needs to follow your music.
 
 1.0.0
 - First release."""
@@ -120,6 +121,10 @@ fun SettingsPage(name: String) {
                 }
             }
             "Appearance" -> {
+                Panel(title = "Visual quality") {
+                    Segmented(listOf("Low", "Medium", "High", "Max"), Prefs.visualQuality) { Prefs.visualQuality = it }
+                    Note("How heavy the full-screen visuals run. Lower it if the phone gets warm or the picture stutters. Max is sharpest and uses more battery.")
+                }
                 Panel(title = "Page animation") {
                     Segmented(listOf("Fade", "Slide", "Zoom", "Flip", "Depth"), Prefs.pageAnim) { Prefs.pageAnim = it }
                 }

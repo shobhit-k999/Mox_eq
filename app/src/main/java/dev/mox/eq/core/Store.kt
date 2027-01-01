@@ -101,6 +101,7 @@ object Prefs {
     val deepDetectP = pref("deepDetect", true); var deepDetect by deepDetectP
     val visualNameP = pref("visualName", "Sonic Terrain"); var visualName by visualNameP
     val visualFavsP = pref("visualFavs", ""); var visualFavs by visualFavsP
+    val visualQualityP = pref("visualQuality", 2); var visualQuality by visualQualityP
     val pageAnimP = pref("pageAnim", 3); var pageAnim by pageAnimP                  // 0 fade, 1 slide, 2 zoom, 3 flip, 4 depth
     val lastTabP = pref("lastTab", 0); var lastTab by lastTabP
     val lastEqTabP = pref("lastEqTab", 0); var lastEqTab by lastEqTabP
