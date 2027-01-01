@@ -51,6 +51,7 @@ class VizData {
     private val previous = FloatArray(64)
     private val usual = floatArrayOf(.02f, .02f, .02f)        // typical rise per band: kick, snare, hat
     private var sinceRow = 0f
+    private var kickHit = 0f; private var snareHit = 0f; private var hatHit = 0f
     /** Row 0 spectrum, row 1 waveform, rows 2..33 recent history. Read by the shaders. */
     val pixels = IntArray(64 * 34)
 
@@ -83,21 +84,24 @@ class VizData {
         fun rise(from: Int, to: Int): Float { var s = 0f; for (i in from until to) s += max(0f, raw[i] - previous[i]); return s / (to - from) }
         val rises = floatArrayOf(rise(0, 10), rise(14, 40), rise(42, 64))
         raw.copyInto(previous)
-        val decay = dt * 7f
-        beat = max(0f, beat - decay * .45f); snare = max(0f, snare - decay); hat = max(0f, hat - decay * 1.4f)
+        val decay = dt * 4f
+        kickHit = max(0f, kickHit - decay); snareHit = max(0f, snareHit - decay); hatHit = max(0f, hatHit - decay * 1.4f)
         if (live) {
-            if (rises[0] > usual[0] * 1.7f + .012f) beat = 1f
-            if (rises[1] > usual[1] * 1.6f + .010f) snare = 1f
-            if (rises[2] > usual[2] * 1.6f + .008f) hat = 1f
+            if (rises[0] > usual[0] * 1.7f + .012f) kickHit = 1f
+            if (rises[1] > usual[1] * 1.6f + .010f) snareHit = 1f
+            if (rises[2] > usual[2] * 1.6f + .008f) hatHit = 1f
         }
+        // What the pictures see swells up and settles back, so a hit never appears as a jump.
+        fun glide(now: Float, to: Float) = now + (to - now) * min(1f, dt * if (to > now) 14f else 5f)
+        beat = glide(beat, kickHit); snare = glide(snare, snareHit); hat = glide(hat, hatHit)
         for (k in 0 until 3) usual[k] += (rises[k] - usual[k]) * min(1f, dt * 2.5f)
         var low = 0f; var top = 0f
         for (i in 0 until 10) { low += level[i]; top = max(top, level[i]) }
         val heavy = (low / 10f * .5f + top * .5f).coerceIn(0f, 1f)
-        bass = if (heavy > bass) bass + (heavy - bass) * .8f else bass + (heavy - bass) * min(1f, dt * 11f)
+        bass += (heavy - bass) * min(1f, dt * if (heavy > bass) 18f else 6f)
         var m = 0f; for (i in 12 until 42) m += level[i]; mid = m / 30f
         var h = 0f; for (i in 42 until 64) h += level[i]; high = h / 22f
-        travel += dt * (.45f + bass * 1.6f + beat * 1.5f + snare * .8f)     // movement itself follows the hits
+        travel += dt * (.5f + bass * 1.2f + beat * .8f + snare * .4f)     // movement itself follows the hits
 
         val scope = if (live) Analyzer.scopeL else null
         for (i in 0 until 64) wave[i] = if (scope != null) (scope[i * scope.size / 64] * 1.8f).coerceIn(-1f, 1f) else .25f * sin(i * .3f + time * 4f)
@@ -286,6 +290,7 @@ private fun Painter.particleWaves() {
     }
     glow(F(W) * 0.5f, midY, F(W) * 0.55f, F(H) * 0.035f, 250f, 0.9f + bass)
     glow(F(W) * 0.5f, midY, F(H) * (0.20f + 0.20f * bass), F(H) * (0.20f + 0.20f * bass), 285f, 0.45f + 0.5f * beat)
+    glow(F(W) * 0.5f, midY, F(H) * 0.07f, F(H) * 0.07f, -1f, 0.6f + beat)
 }
 
 private fun Painter.spikeHalo() {
@@ -351,127 +356,6 @@ private fun Painter.soundRipple() {
         }
     }
     glow(cx, cy, F(H) * 0.35f, F(H) * 0.22f, 200f, 0.25f + 0.7f * bass)
-}
-
-private fun Painter.lightRain() {
-    for (c in 0 until 190) {
-        var u = F(c) / 189f
-        var level = sp(ab(u - 0.5f) * 1.7f)
-        var centre = F(H) * 0.52f + sin(u * 11f + time * 1.1f) * F(H) * 0.09f + wv(u) * F(H) * 0.10f
-        var reach = F(H) * (0.05f + level * level * 0.40f * (1f + 0.3f * beat))
-        var x = u * F(W) + (rnd(c) - 0.5f) * 4f
-        var speed = 0.25f + rnd(c + 31) * 0.55f + level * 0.5f
-        for (d in 0 until 46) {
-            var y = fr(rnd(c * 53 + d) + travel * speed * 0.16f) * F(H)
-            var away = ab(y - centre) / (reach + 1f)
-            var shine = cl(1.25f - away)
-            var tone = 165f + 90f * level + 40f * u
-            if (shine > 0.02f) {
-                pt(x, y, tone, 1, 0.3f + shine)
-               seg(x, y, x, y - F(H) * (0.015f + 0.05f * shine * speed), tone, 0, shine)
-                if (shine > 0.75f && d % 3 == 0) { pt(x, y, tone, 3, 1f); pt(x, y, -1f, 0, 1f) }
-            } else {
-                pt(x, y, 190f, 0, 0.2f)
-            }
-        }
-       seg(x, centre - reach, x, centre + reach, 175f + 80f * level, 0, 0.30f)
-        pt(x, centre - reach, -1f, 1, 0.9f)
-    }
-    glow(F(W) * 0.5f, F(H) * 0.52f, F(W) * 0.5f, F(H) * 0.25f, 190f, 0.10f + 0.25f * bass)
-}
-
-private fun Painter.prismStrands() {
-    for (layer in 0 until 3) {
-        for (i in 0 until 430) {
-            var u = F(i) / 429f
-            var side = ab(u - 0.5f) * 2f
-            var level = sp(fr(u * 0.9f + F(layer) * 0.17f) * 0.85f)
-            var env = 0.25f + 0.75f * sin(u * PI)
-            var centre = F(H) * 0.5f + (sin(u * 8f + time * (1.0f + 0.3f * F(layer)) + F(layer) * 2f) * 0.10f + sin(u * 21f - travel + F(layer)) * 0.04f + wv(u) * 0.09f) * F(H) * env
-            var half_h = (level * level * 0.27f * (1f + 0.3f * beat) + 0.012f) * F(H) * env * (0.55f + 0.45f * rnd(i + layer * 500))
-            var x = u * F(W) + F(layer) * 2f
-            var tone = u * 310f + time * 14f + F(layer) * 28f
-            var lean = sin(u * 30f + time) * F(H) * 0.035f
-           seg(x - lean, centre - half_h, x + lean, centre + half_h, tone, 0, 0.55f - 0.12f * F(layer))
-            pt(x - lean, centre - half_h, tone, 1, 0.9f)
-            pt(x + lean, centre + half_h, tone, 1, 0.7f)
-            if (i % 6 == 0) { pt(x - lean, centre - half_h, tone, 3, 1f); pt(x, centre - half_h - F(H) * 0.06f * rnd(i * 3 + layer), tone, 0, 0.6f) }
-        }
-    }
-    glow(F(W) * 0.5f, F(H) * 0.5f, F(W) * 0.55f, F(H) * 0.14f, fr(time * 0.03f) * 360f, 0.12f + 0.3f * bass)
-}
-
-private fun Painter.wireWaves() {
-    val prevx = FloatArray(121)
-    val prevy = FloatArray(121)
-    for (layer in 0 until 18) {
-        var q = F(layer) / 17f
-        for (i in 0..120) {
-            var u = F(i) / 120f
-            var env = sin(u * PI)
-            var level = sp(ab(u - 0.5f) * 1.5f + q * 0.1f)
-            var spike = sin(u * 47f + F(layer) * 0.9f + time * 2.4f) * sin(u * 13f - travel * 1.3f + F(layer) * 0.5f)
-            var y = F(H) * 0.5f + (q - 0.5f) * F(H) * 0.10f - spike * (level * level * 0.36f * (1f + 0.3f * beat) + 0.015f) * F(H) * env * cos((q - 0.5f) * 2.2f)
-            var x = u * F(W) + (q - 0.5f) * F(W) * 0.05f
-            var tone = 120f + u * 220f + q * 50f + time * 8f
-            if (i % 4 == 0 && layer % 6 == 0) { pt(x, y, tone, 3, 1f) }
-            if (i > 0) { seg(prevx[i - 1], prevy[i - 1], x, y, tone, 1, 0.55f) }
-            if (layer > 0 && i % 2 == 0) { seg(prevx[i], prevy[i], x, y, tone, 0, 0.6f) }
-            if (i > 0 && layer > 0 && i % 3 == 0) { seg(prevx[i - 1], prevy[i - 1], x, y, tone + 40f, 0, 0.25f) }
-            if (ab(spike) * level > 0.55f) { pt(x, y, tone, 3, 1f); pt(x, y, -1f, 0, 1f) }
-            prevx[i] = x
-            prevy[i] = y
-        }
-    }
-}
-
-private fun Painter.hyperTunnel() {
-    var cx = F(W) * 0.5f + sin(time * 0.6f) * F(W) * 0.05f
-    var cy = F(H) * 0.5f + cos(time * 0.45f) * F(H) * 0.06f
-    for (ring in 0 until 64) {
-        var z = fr(F(ring) / 64f - travel * 0.055f)
-        var dist = 0.06f + z * 1.5f
-        var level = sp(fr(F(ring) * 0.0625f) * 0.9f)
-        var near = cl(1.15f - z)
-        var twist = travel * 0.12f + z * 2.6f
-        for (i in 0 until 150) {
-            var a = TAU * F(i) / 150f + twist
-            var bump = 1f + level * level * 0.55f * ab(sin(a * 4f - twist * 3f)) + 0.07f * sin(a * 9f + z * 20f)
-            var rad = F(H) * 0.155f * bump / dist * (1f + 0.10f * beat)
-            var x = cx + cos(a) * rad
-            var y = cy + sin(a) * rad
-            var tone = 190f + 130f * sin(z * 5f + time * 0.4f) + 40f * level
-            pt(x, y, tone, pickInt(z < 0.25f, 1f, 0f), near * (0.35f + level))
-            if (i % 10 == 0) {
-                var far = F(H) * 0.155f * bump / (dist + 0.09f + 0.12f * bass)
-               seg(x, y, cx + cos(a) * far, cy + sin(a) * far, tone, 0, near)
-                pt(x, y, tone, 3, near)
-            }
-        }
-    }
-    glow(cx, cy, F(H) * (0.22f + 0.15f * bass), F(H) * (0.22f + 0.15f * bass), 265f, 0.35f + 0.8f * beat)
-}
-
-private fun Painter.galaxy() {
-    var cx = F(W) * 0.5f
-    var cy = F(H) * 0.5f
-    for (i in 0 until 9000) {
-        var t = rnd(i)
-        var radius = t * t * 0.75f + t * 0.25f
-        var level = sp(radius * 0.9f)
-        var scatter = (rnd(i + 9001) - 0.5f)
-        var a = F(i % 4) * TAU / 4f + radius * 7.5f - travel * (0.10f + 0.22f * (1f - radius)) + scatter * scatter * scatter * 3.0f + scatter * 0.12f
-        var r = radius * F(H) * 0.92f * (1f + 0.10f * beat * (1f - radius))
-        var lift = (rnd(i + 77) - 0.5f) * F(H) * 0.07f * (1f - radius) + sin(radius * 30f - travel * 3f) * level * level * F(H) * 0.055f
-        var x = cx + cos(a) * r * 1.30f
-        var y = cy + sin(a) * r * 0.55f - lift + cos(a) * r * 0.14f
-        var tone = 210f + 130f * radius + 40f * sin(F(i % 4) * 1.7f) - 30f * level
-        var shine = cl(0.25f + level * 0.8f + 0.3f * (1f - radius))
-        pt(x, y, tone, pickInt(rnd(i + 5) > 0.80f, 2f, 1f), shine + 0.25f)
-        if (i % 90 == 0) { pt(x, y, tone, 3, 1f); pt(x, y, -1f, 1, shine) }
-    }
-    for (i in 0 until 260) { pt(rnd(i + 3) * F(W), rnd(i + 911) * F(H), -1f, 0, 0.2f + 0.5f * high * rnd(i)) }
-    glow(cx, cy, F(H) * (0.30f + 0.12f * bass), F(H) * 0.15f, 35f, 0.55f + 0.6f * beat)
 }
 
 private fun Painter.pulseSphere() {
@@ -592,34 +476,262 @@ float ease(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 
 float3 neon(float t) { return 0.5 + 0.5 * cos(6.28318 * (float3(t) + float3(0.0, 0.33, 0.67))); }
 float hash(float2 q) { return fract(sin(dot(q, float2(12.9898, 78.233))) * 43758.5453); }
 float2 centred(float2 p) { return (p - size * 0.5) / min(size.x, size.y); }
-half4 light(float3 c) { float3 m = 1.0 - exp(-c * (1.5 + 0.9 * snare + 0.4 * hat)); return half4(m.r, m.g, m.b, 1.0); }
+half4 light(float3 c) { float3 m = 1.0 - exp(-c * 1.8); return half4(m.r, m.g, m.b, 1.0); }
 """
 
 private const val KALEIDOSCOPE = HEAD + """
 half4 main(float2 p) {
-    float2 uv = centred(p);
-    float px = 1.5 / min(size.x, size.y);
-    float r = length(uv) * (1.0 - 0.08 * bass - 0.07 * beat);
-    float wedge = 6.28318 / 10.0;
-    float a = abs(mod(atan(uv.y, uv.x) + time * 0.09, wedge) - wedge * 0.5);
-    float2 q = float2(cos(a), sin(a)) * r;
-    float3 violet = float3(0.55, 0.15, 1.0);
-    float3 cyan = float3(0.05, 0.85, 1.0);
+    float2 uv = centred(p) * (1.0 - 0.05 * bass - 0.04 * beat);
+    float r0 = length(uv);
+    float wedge = 6.28318 / 8.0;
+    float a = abs(mod(atan(uv.y, uv.x) + travel * 0.06, wedge) - wedge * 0.5);
+    float2 q = float2(cos(a), sin(a)) * r0;
     float3 col = float3(0.0);
+    for (int i = 0; i < 4; i++) {
+        float f = float(i);
+        q = fract(q * 1.45 + float2(0.08 * sin(time * 0.21), 0.05 * cos(time * 0.17))) - float2(0.5, 0.5);
+        float d = length(q) * exp(-r0 * 0.9);
+        d = abs(sin(d * 9.0 + travel * 0.7 + f) / 9.0);
+        col += neon(r0 * 0.9 + f * 0.23 + travel * 0.05) * pow(0.011 / (d + 0.0015), 1.25) * (0.55 + 0.7 * spec(f * 0.22 + r0 * 0.2));
+    }
+    col *= ease(1.25, 0.2, r0) * 0.5;
+    return light(col);
+}
+"""
+
+private const val LIQUID_MIRROR = HEAD + """
+half4 main(float2 p) {
+    float2 uv = centred(p);
+    float2 q = float2(abs(uv.x), abs(uv.y)) * (2.6 - 0.25 * bass);
+    float t = travel * 0.22;
+    for (int i = 1; i < 6; i++) {
+        float f = float(i);
+        q = q + float2(0.55 / f * sin(f * q.y + t + 0.3 * f) + 0.06 * mid, 0.55 / f * cos(f * q.x + t * 0.8));
+    }
+    float v = sin(q.x * 2.0 + q.y * 1.3);
+    float w = sin(q.y * 2.4 - q.x * 0.7 + t);
+    float ridge = pow(1.0 - abs(v), 5.0);
+    float3 col = mix(float3(0.01, 0.03, 0.16), float3(0.05, 0.35, 0.95), 0.5 + 0.5 * v);
+    col += float3(0.25, 0.85, 1.0) * ridge * (0.45 + 0.9 * spec(abs(uv.x) * 0.5));
+    col += float3(0.65, 0.15, 0.95) * pow(max(w, 0.0), 4.0) * 0.55;
+    col *= ease(1.5, 0.15, length(uv));
+    return light(col * 0.9);
+}
+"""
+
+private const val REACTOR = HEAD + """
+half4 main(float2 p) {
+    float2 uv = centred(p);
+    float r = length(uv) + 0.0001;
+    float a = atan(uv.y, uv.x);
+    float depth = log(r) * 3.2 - travel * 0.55;
+    float ring = floor(depth);
+    float inRing = fract(depth);
+    float sectors = 6.0 + 2.0 * mod(ring, 3.0);
+    float turn = a / 6.28318 * sectors + sin(time * 0.3 + ring * 1.7) * 0.9;
+    float cell = floor(turn);
+    float inCell = fract(turn);
+    float id = hash(float2(mod(ring, 40.0), mod(cell, sectors)));
+    float level = spec(id * 0.8);
+    float edge = ease(0.02, 0.09, inRing) * ease(0.98, 0.80, inRing) * ease(0.02, 0.07, inCell) * ease(0.98, 0.93, inCell);
+    float lit = ease(0.25, 0.75, id * 0.65 + level * 0.65);
+    float3 warm = mix(float3(0.9, 0.08, 0.02), float3(1.0, 0.78, 0.08), fract(id * 7.0));
+    float3 col = warm * edge * (0.07 + lit * (0.5 + 0.9 * level));
+    float rim = abs(inRing - 0.5);
+    col += float3(0.5, 0.9, 0.15) * (0.006 / (abs(rim - 0.47) + 0.012)) * 0.35;
+    col *= ease(0.04, 0.22, r) * ease(1.35, 0.35, r);
+    col += float3(0.08, 0.1, 0.9) * (0.018 / (r * r + 0.018)) * (0.5 + 0.8 * bass);
+    return light(col * 1.25);
+}
+"""
+
+private const val HYPER_TUNNEL = HEAD + """
+half4 main(float2 p) {
+    float2 uv = centred(p) - float2(0.09 * sin(time * 0.41), 0.07 * cos(time * 0.33));
+    float r = length(uv) + 0.0001;
+    float a = atan(uv.y, uv.x) / 6.28318;
+    float z = 0.32 / r + travel * 0.55;
+    float tw = a + 0.07 * sin(z * 0.6 + time * 0.2) + z * 0.018;
+    float level = spec(abs(fract(tw * 2.0) - 0.5) * 1.6);
+    float ribs = abs(fract(tw * 14.0) - 0.5);
+    float hoops = abs(fract(z * 1.6) - 0.5);
+    float3 hue = neon(z * 0.07 + 0.55 + 0.12 * sin(tw * 12.566));
+    float3 col = hue * (0.022 / (ribs + 0.03)) * (0.35 + level);
+    col += neon(z * 0.07 + 0.8) * (0.018 / (hoops + 0.025)) * (0.45 + 0.6 * bass);
+    float streak = pow(0.5 + 0.5 * sin(tw * 87.965 + floor(z * 3.0) * 2.4), 12.0);
+    col += hue * streak * level * 0.8;
+    col *= ease(0.015, 0.32, r) * (0.55 + 0.6 * r);
+    return light(col);
+}
+"""
+
+private const val GALAXY = HEAD + """
+float vnoise(float2 q) {
+    float2 i = floor(q);
+    float2 f = fract(q);
+    float2 u = float2(f.x * f.x * (3.0 - 2.0 * f.x), f.y * f.y * (3.0 - 2.0 * f.y));
+    return mix(mix(hash(i), hash(i + float2(1.0, 0.0)), u.x), mix(hash(i + float2(0.0, 1.0)), hash(i + float2(1.0, 1.0)), u.x), u.y);
+}
+half4 main(float2 p) {
+    float2 uv = centred(p);
+    float2 d = float2(uv.x * 0.94 + uv.y * 0.34, (uv.y * 0.94 - uv.x * 0.34) * 1.75) * (1.0 - 0.06 * beat);
+    float r = length(d) + 0.0001;
+    float swirl = atan(d.y, d.x) - log(r) * 2.4 + travel * 0.16;
+    float2 s = float2(cos(swirl), sin(swirl)) * (r * 7.0);
+    float dust = vnoise(s * 1.3) * 0.55 + vnoise(s * 3.1) * 0.3 + vnoise(s * 7.3) * 0.15;
+    float arm = pow(0.5 + 0.5 * cos(swirl * 2.0 + dust * 2.2), 2.6);
+    float level = spec(clamp(r * 0.9, 0.0, 1.0));
+    float3 tint = mix(float3(1.0, 0.45, 0.2), float3(0.25, 0.35, 1.0), ease(0.05, 0.45, r));
+    tint = mix(tint, float3(0.85, 0.12, 0.75), ease(0.4, 0.85, r));
+    float3 col = tint * arm * dust * dust * 3.4 * exp(-r * 2.3) * (0.7 + 1.1 * level);
+    col += float3(1.0, 0.55, 0.25) * exp(-r * 11.0) * (0.7 + 0.5 * bass);
+    float2 g = s * 5.0;
+    float h = hash(floor(g));
+    float star = ease(0.93, 1.0, h) * ease(0.5, 0.05, length(fract(g) - float2(0.5, 0.5)));
+    col += mix(float3(0.5, 0.7, 1.0), float3(1.0, 0.6, 0.9), fract(h * 91.0)) * star * (0.3 + arm) * exp(-r * 1.2) * 2.0;
+    return light(col);
+}
+"""
+
+private const val LIGHT_RAIN = HEAD + """
+half4 main(float2 p) {
+    float2 uv = p / size;
+    float floorLine = 0.74;
+    bool under = uv.y > floorLine;
+    float y = uv.y;
+    float x = uv.x;
+    if (under) { y = floorLine - (uv.y - floorLine) * 1.8; x = x + 0.006 * sin(uv.y * 190.0 - travel * 3.0); }
+    float3 col = float3(0.0);
+    for (int i = 0; i < 3; i++) {
+        float f = float(i);
+        float n = 38.0 + f * 27.0;
+        float gx = x * n * size.x / (size.y * 2.0) + f * 11.3;
+        float id = floor(gx);
+        float h = hash(float2(id, f));
+        float level = spec(fract(id * 0.061 + f * 0.17));
+        float head = fract(h * 5.0 + travel * (0.12 + 0.1 * h)) * 1.5 - 0.2;
+        float len = 0.12 + 0.42 * level;
+        float tail = clamp(1.0 - (head - y) / len, 0.0, 1.0) * ease(0.006, -0.002, y - head);
+        float thin = ease(0.34, 0.04, abs(fract(gx) - 0.5));
+        float3 tint = mix(float3(0.0, 0.85, 0.75), float3(0.35, 0.3, 1.0), fract(h * 3.0));
+        col += tint * tail * tail * thin * (0.4 + 1.3 * level) * (1.0 - f * 0.22);
+    }
+    if (under) col *= 0.42 * ease(1.05, floorLine, uv.y);
+    col += float3(0.05, 0.7, 0.65) * (0.0025 / (abs(uv.y - floorLine) + 0.004)) * (0.3 + 0.9 * bass) * ease(0.6, 0.0, abs(uv.x - 0.5));
+    return light(col * 1.2);
+}
+"""
+
+private const val PRISM_STRANDS = HEAD + """
+half4 main(float2 p) {
+    float2 uv = centred(p);
+    float x = p.x / size.x;
+    float env = ease(0.0, 0.22, x) * ease(1.0, 0.78, x);
+    float3 col = float3(0.0);
+    for (int i = 0; i < 14; i++) {
+        float f = float(i) / 13.0;
+        float level = spec(abs(x - 0.5) * 1.5 + f * 0.1);
+        float y = (sin(x * 7.0 + travel * 0.75 + f * 4.2) * (0.07 + 0.17 * level) + sin(x * 15.0 - travel * 0.45 + f * 9.0) * 0.035 * (1.0 + mid)) * env * (1.0 + 0.2 * beat);
+        y += (f - 0.5) * 0.09 * sin(x * 3.14159 * 2.0 + time * 0.5);
+        float d = abs(uv.y - y);
+        col += neon(f * 0.75 + x * 0.35 - time * 0.03) * (0.0017 / (d + 0.0017) + 0.0007 / (d * d * 30.0 + 0.012)) * (0.45 + 0.8 * level);
+    }
+    col *= 0.25 + 0.75 * env;
+    col = max(col - 0.04, 0.0);
+    return light(col);
+}
+"""
+
+private const val WIRE_WAVES = HEAD + """
+half4 main(float2 p) {
+    float2 uv = p / size;
+    float horizon = 0.30;
+    float3 col = mix(float3(0.015, 0.0, 0.05), float3(0.09, 0.0, 0.14), ease(0.0, horizon, uv.y));
+    float sun = length(float2((uv.x - 0.5) * size.x / size.y, uv.y - horizon));
+    col += float3(1.0, 0.2, 0.55) * ease(0.19, 0.185, sun) * ease(0.0, 0.01, horizon - uv.y) * step(0.25, fract(uv.y * 38.0) + (horizon - uv.y) * 4.0) * 0.75;
+    col += float3(0.8, 0.1, 0.6) * exp(-sun * 7.0) * (0.2 + 0.35 * bass);
+    for (int i = 0; i < 30; i++) {
+        float f = float(i) / 29.0;
+        float depth = f * f;
+        float base = horizon + 0.012 + depth * 0.68;
+        float wide = 0.45 + depth * 1.7;
+        float x = (uv.x - 0.5) / wide + 0.5;
+        float side = ease(0.04, 0.4, abs(x - 0.5));
+        float level = past(abs(x - 0.5) * 1.8, float(i) + 2.0);
+        float lift = (level * level * (0.35 + side) + 0.05 * sin(x * 23.0 + float(i) * 1.3 + travel)) * (0.05 + 0.2 * depth);
+        float y = base - lift;
+        float d = uv.y - y;
+        if (d > 0.0) col *= 0.35;
+        float3 tint = mix(float3(0.65, 0.1, 1.0), float3(0.0, 0.95, 0.9), f);
+        col += tint * (0.0011 / (abs(d) + 0.0012)) * (0.25 + 0.75 * f);
+    }
+    return light(col);
+}
+"""
+
+private const val PLASMA_ORBS = HEAD + """
+half4 main(float2 p) {
+    float2 uv = centred(p);
+    float field = 0.0;
+    float3 tint = float3(0.0);
+    for (int i = 0; i < 7; i++) {
+        float f = float(i);
+        float level = spec(f / 8.0);
+        float2 c = float2(sin(travel * (0.23 + 0.03 * f) + f * 2.1) * (0.22 + 0.06 * f), cos(travel * (0.19 + 0.025 * f) + f * 1.3) * (0.16 + 0.025 * f));
+        float2 d = uv - c;
+        float s = (0.0025 + 0.006 * level) / (dot(d, d) + 0.0008);
+        field += s;
+        tint += neon(f * 0.13 + 0.45 + time * 0.025) * s;
+    }
+    tint = tint / (field + 0.001);
+    float edge = 0.03 / (abs(field - 1.0) + 0.04);
+    float bands = 0.5 + 0.5 * sin(field * 11.0 - travel * 2.0);
+    float3 col = tint * (edge * 1.1 + ease(0.9, 1.6, field) * (0.25 + 0.35 * bands) + field * 0.1 * bands);
+    col *= ease(1.4, 0.3, length(uv));
+    return light(col);
+}
+"""
+
+private const val LOTUS = HEAD + """
+half4 main(float2 p) {
+    float2 uv = centred(p);
+    float r = length(uv);
+    float a = atan(uv.y, uv.x);
+    float3 col = float3(0.0);
+    for (int i = 0; i < 7; i++) {
+        float f = float(i);
+        float level = spec(f / 8.0);
+        float n = 6.0 + mod(f, 3.0) * 3.0;
+        float spin = travel * 0.09 * (mod(f, 2.0) * 2.0 - 1.0);
+        float petal = abs(sin((a + spin) * n * 0.5));
+        float edge = 0.07 + 0.065 * f + (0.035 + 0.06 * level) * sqrt(petal) + 0.012 * beat;
+        float d = abs(r - edge);
+        float3 tint = mix(float3(1.0, 0.62, 0.1), float3(0.95, 0.05, 0.5), ease(0.0, 3.0, f));
+        tint = mix(tint, float3(0.35, 0.15, 1.0), ease(3.0, 6.0, f));
+        col += tint * (0.0022 / (d + 0.0022)) * (0.55 + level);
+        col += tint * ease(0.07, 0.0, edge - r) * step(r, edge) * 0.12 * (0.4 + level);
+    }
+    col += float3(1.0, 0.5, 0.08) * exp(-r * 18.0) * (0.35 + 0.4 * bass);
+    col = max(col - 0.03, 0.0);
+    return light(col * 0.9);
+}
+"""
+
+private const val SILK_FLOW = HEAD + """
+half4 main(float2 p) {
+    float2 uv = centred(p);
+    float2 q = uv * 2.2;
+    float3 col = float3(0.0);
+    float t = travel * 0.18;
     for (int i = 0; i < 6; i++) {
         float f = float(i);
+        q = q + float2(sin(q.y * 1.6 + t + f) * 0.33, cos(q.x * 1.3 - t * 1.2 + f * 1.7) * 0.33);
         float level = spec(f / 7.0);
-        float c = 0.10 + 0.13 * f;
-        float2 d = q - float2(c, 0.028 * sin(travel * 1.1 + f * 1.7));
-        float gem = abs(abs(d.x) * 0.9 + abs(d.y) * 1.6 - 0.045 - 0.055 * level);
-        col += mix(cyan, violet, f / 5.0) * (px * 1.6 / (gem + px)) * (0.35 + level);
-        float arc = abs(r - c - 0.065 - 0.018 * cos(a * 30.0) * (0.4 + level));
-        col += mix(violet, cyan, f / 5.0) * (px * 0.7 / (arc + px)) * (0.20 + 0.7 * level);
+        float d = abs(sin(q.x * 1.1 + q.y * 0.9 + f * 0.8));
+        col += neon(0.52 + f * 0.085 + 0.08 * sin(time * 0.11)) * pow(1.0 - d, 7.0 - 3.0 * level) * (0.18 + 0.4 * level);
     }
-    col += cyan * (0.004 / (abs(r - 0.05 - 0.03 * bass) + 0.004));
-    col *= ease(1.2, 0.25, r);
-    col = max(col - 0.08, 0.0);
-    return light(col * col * 1.1 + col * 0.18);
+    col *= ease(1.35, 0.1, length(uv));
+    return light(col);
 }
 """
 
@@ -668,16 +780,21 @@ half4 main(float2 p) {
 """
 
 val VISUALS = listOf(
-    Viz("Particle Waves", { particleWaves() }, null, 278f, 262f, 38f),
+    Viz("Particle Waves", { particleWaves() }, null),
+    Viz("Liquid Mirror", null, LIQUID_MIRROR),
+    Viz("Reactor", null, REACTOR),
     Viz("Spike Halo", { spikeHalo() }, null, 105f, 96f, 38f),
     Viz("Sound Ripple", { soundRipple() }, null, 200f, 220f, 32f),
     Viz("Kaleidoscope", null, KALEIDOSCOPE),
     Viz("Emerald Star", null, EMERALD_STAR),
-    Viz("Light Rain", { lightRain() }, null, 170f, 190f, 30f),
-    Viz("Prism Strands", { prismStrands() }, null, 315f, 0f, 55f),
-    Viz("Wire Waves", { wireWaves() }, null, 185f, 220f, 45f),
-    Viz("Hyper Tunnel", { hyperTunnel() }, null, 255f, 230f, 40f),
-    Viz("Galaxy", { galaxy() }, null, 225f, 270f, 45f),
+    Viz("Lotus", null, LOTUS),
+    Viz("Hyper Tunnel", null, HYPER_TUNNEL),
+    Viz("Galaxy", null, GALAXY),
+    Viz("Prism Strands", null, PRISM_STRANDS),
+    Viz("Wire Waves", null, WIRE_WAVES),
+    Viz("Light Rain", null, LIGHT_RAIN),
+    Viz("Plasma Orbs", null, PLASMA_ORBS),
+    Viz("Silk Flow", null, SILK_FLOW),
     Viz("Pulse Sphere", { pulseSphere() }, null, 195f, 220f, 40f),
     Viz("Solar Bloom", { solarBloom() }, null, 32f, 60f, 28f),
     Viz("Aurora Veil", { auroraVeil() }, null, 155f, 75f, 45f))
@@ -776,10 +893,7 @@ fun VisualStage(modifier: Modifier = Modifier) {
             if (Build.VERSION.SDK_INT >= 33 && shader != null && paintShader(shader, data, bitmap, w.toFloat(), h.toFloat())) {
                 c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply { this.shader = fx })
             } else if (scene != null) {
-                val zoom = 1f + .05f * data.beat + .015f * data.bass
-                c.save(); c.scale(zoom, zoom, w / 2f, h / 2f)
                 painter.begin(c, w, h, data); painter.tune(used); painter.scene(); painter.flush()
-                c.restore()
             }
         }
         drawIntoCanvas { canvas ->

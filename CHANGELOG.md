@@ -2,10 +2,10 @@
 
 ## 1.1.0
 
-- Visuals: one colour theme each, smoother motion, stronger zoom on the beat.
-- New visuals: Solar Bloom and Aurora Veil.
-- Kaleidoscope redesigned.
-- White centre dot and random white sparks removed.
+- Smoother animation: beats swell and settle instead of flashing.
+- Redesigned: Kaleidoscope, Light Rain, Prism Strands, Wire Waves, Hyper Tunnel and Galaxy.
+- New visuals: Liquid Mirror, Reactor, Lotus, Plasma Orbs, Silk Flow, Solar Bloom and Aurora Veil.
+- Random white sparks removed.
 
 ## 1.0.0
 
