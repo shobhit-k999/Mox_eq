@@ -70,14 +70,21 @@ class VizData {
             // Every band has its own gain, so quiet highs move as fully as loud bass.
             binPeak[i] = max(max(binPeak[i] - dt * .16f, raw[i]), peak - .34f)
             val target = ((raw[i] - (binPeak[i] - .30f)) / .30f).coerceIn(0f, 1f)
-            level[i] = if (target > level[i]) level[i] + (target - level[i]) * .85f else level[i] + (target - level[i]) * min(1f, dt * 13f)
+            level[i] = if (target > level[i]) level[i] + (target - level[i]) * .65f else level[i] + (target - level[i]) * min(1f, dt * 8f)
+        }
+        // Neighbouring bands are blended a little so shapes flow instead of jittering.
+        var left = level[0]
+        for (i in 0 until 64) {
+            val here = level[i]
+            level[i] = left * .2f + here * .6f + level[min(i + 1, 63)] * .2f
+            left = here
         }
         // Hits are found separately in each range by how sharply it rises.
         fun rise(from: Int, to: Int): Float { var s = 0f; for (i in from until to) s += max(0f, raw[i] - previous[i]); return s / (to - from) }
         val rises = floatArrayOf(rise(0, 10), rise(14, 40), rise(42, 64))
         raw.copyInto(previous)
         val decay = dt * 7f
-        beat = max(0f, beat - decay * .6f); snare = max(0f, snare - decay); hat = max(0f, hat - decay * 1.4f)
+        beat = max(0f, beat - decay * .45f); snare = max(0f, snare - decay); hat = max(0f, hat - decay * 1.4f)
         if (live) {
             if (rises[0] > usual[0] * 1.7f + .012f) beat = 1f
             if (rises[1] > usual[1] * 1.6f + .010f) snare = 1f
@@ -131,7 +138,8 @@ class VizData {
  */
 internal class Painter {
     var W = 1; var H = 1; var time = 0f; var travel = 0f; var bass = 0f; var mid = 0f; var high = 0f; var beat = 0f
-    private var snare = 0f; private var hat = 0f; private var count = 0
+    private var snare = 0f; private var hat = 0f; 
+    private var hueBase = -1f; private var hueRef = 0f; private var hueRange = 0f
     val PI = 3.1415927f; val TAU = 6.2831853f
     private lateinit var data: VizData
     private lateinit var canvas: android.graphics.Canvas
@@ -148,12 +156,23 @@ internal class Painter {
     fun begin(target: android.graphics.Canvas, width: Int, height: Int, d: VizData) {
         canvas = target; W = width.coerceAtLeast(1); H = height.coerceAtLeast(1); data = d
         scale = max(H / 1080f, .55f)
-        time = d.time; travel = d.travel; bass = d.bass; mid = d.mid; high = d.high; beat = d.beat; snare = d.snare; hat = d.hat; count = 0
+        time = d.time; travel = d.travel; bass = d.bass; mid = d.mid; high = d.high; beat = d.beat; snare = d.snare; hat = d.hat
         additive(true)
     }
     private fun additive(on: Boolean) {
         if (Build.VERSION.SDK_INT >= 29) paint.blendMode = if (on) BlendMode.PLUS else null
         else paint.xfermode = if (on) PorterDuffXfermode(PorterDuff.Mode.ADD) else null
+    }
+
+    /** Keeps a picture inside its own colour family; highlights become a pale tint of it, not plain white. */
+    fun tune(viz: Viz) {
+        hueBase = viz.hue; hueRef = viz.ref; hueRange = viz.range
+        colours[48] = if (hueBase < 0f) -1 else android.graphics.Color.HSVToColor(floatArrayOf(hueBase, .28f, 1f))
+    }
+    private fun slot(h: Float): Int {
+        if (h < 0f) return 48
+        val tuned = if (hueBase < 0f) h else hueBase + hueRange * sin((h - hueRef) * PI / 180f)
+        return (fr(tuned / 360f) * 48f).toInt().coerceIn(0, 47)
     }
 
     fun F(i: Int) = i.toFloat()
@@ -173,7 +192,7 @@ internal class Painter {
     fun hs(x: Float, row: Float) = read(data.history[(cl(row) * 63f).toInt()], x)
 
     private fun key(h: Float, size: Int, a: Float): Int {
-        val colour = if (h < 0f) 48 else (fr(h / 360f) * 48f).toInt().coerceIn(0, 47)
+        val colour = slot(h)
         val strength = if (a < .35f) 0 else if (a < .57f) 1 else if (a < .85f) 2 else 3
         return (colour * 4 + size.coerceIn(0, 3)) * 4 + strength
     }
@@ -182,12 +201,6 @@ internal class Painter {
         val b = points[k] ?: Batch().also { points[k] = it }
         if (b.n + 2 > b.a.size) b.a = b.a.copyOf(b.a.size * 2)
         b.a[b.n++] = x; b.a[b.n++] = y
-        if (hat > .35f && size < 2 && ++count % 61 == 0) {          // hi-hat glints
-            val k2 = key(-1f, 2, hat)
-            val g = points[k2] ?: Batch().also { points[k2] = it }
-            if (g.n + 2 > g.a.size) g.a = g.a.copyOf(g.a.size * 2)
-            g.a[g.n++] = x; g.a[g.n++] = y
-        }
     }
     fun seg(x1: Float, y1: Float, x2: Float, y2: Float, h: Float, width: Int, a: Float) {
         val k = key(h, width, a)
@@ -229,7 +242,7 @@ internal class Painter {
 
     fun glow(cx: Float, cy: Float, rx: Float, ry: Float, h: Float, a: Float) {
         if (rx <= 1f || ry <= 1f) return
-        val base = colours[if (h < 0f) 48 else (fr(h / 360f) * 48f).toInt().coerceIn(0, 47)]
+        val base = colours[slot(h)]
         fun tint(v: Float) = ((v.coerceIn(0f, 1f) * 255f).toInt() shl 24) or (base and 0x00FFFFFF)
         paint.style = Paint.Style.FILL; paint.color = android.graphics.Color.WHITE
         paint.shader = RadialGradient(cx, cy, rx, intArrayOf(tint(a), tint(a * .25f), tint(0f)), floatArrayOf(0f, .5f, 1f), Shader.TileMode.CLAMP)
@@ -273,7 +286,6 @@ private fun Painter.particleWaves() {
     }
     glow(F(W) * 0.5f, midY, F(W) * 0.55f, F(H) * 0.035f, 250f, 0.9f + bass)
     glow(F(W) * 0.5f, midY, F(H) * (0.20f + 0.20f * bass), F(H) * (0.20f + 0.20f * bass), 285f, 0.45f + 0.5f * beat)
-    glow(F(W) * 0.5f, midY, F(H) * 0.07f, F(H) * 0.07f, -1f, 0.6f + beat)
 }
 
 private fun Painter.spikeHalo() {
@@ -460,7 +472,6 @@ private fun Painter.galaxy() {
     }
     for (i in 0 until 260) { pt(rnd(i + 3) * F(W), rnd(i + 911) * F(H), -1f, 0, 0.2f + 0.5f * high * rnd(i)) }
     glow(cx, cy, F(H) * (0.30f + 0.12f * bass), F(H) * 0.15f, 35f, 0.55f + 0.6f * beat)
-    glow(cx, cy, F(H) * 0.07f, F(H) * 0.05f, -1f, 0.8f)
 }
 
 private fun Painter.pulseSphere() {
@@ -511,8 +522,57 @@ private fun Painter.pulseSphere() {
 }
 
 
+private fun Painter.solarBloom() {
+    val cx = F(W) * 0.5f
+    val cy = F(H) * 0.5f
+    for (ring in 0 until 7) {
+        val petals = 4 + ring % 3 * 2
+        val turn = time * (if (ring % 2 == 0) 0.12f else -0.09f)
+        val base = F(H) * (0.07f + 0.052f * F(ring)) * (1f + 0.09f * beat)
+        var lastx = 0f
+        var lasty = 0f
+        for (i in 0..420) {
+            val a = TAU * F(i) / 420f
+            val level = sp(ab(fr(F(i) / 420f * F(petals)) * 2f - 1f) * 0.8f + F(ring) * 0.02f)
+            val r = base + level * level * F(H) * 0.10f + sin(a * F(petals * 3) - travel * 2f) * F(H) * 0.006f
+            val x = cx + cos(a + turn) * r
+            val y = cy + sin(a + turn) * r
+            val tone = F(ring) * 25f + level * 60f
+            if (i > 0) seg(lastx, lasty, x, y, tone, if (ring < 2) 2 else 1, 0.45f + level * 0.55f)
+            if (i % 15 == 0 && level > 0.55f) { pt(x, y, tone, 3, level); pt(x, y, -1f, 1, level) }
+            lastx = x
+            lasty = y
+        }
+    }
+    glow(cx, cy, F(H) * (0.20f + 0.08f * bass), F(H) * (0.20f + 0.08f * bass), 20f, 0.25f + 0.4f * beat)
+}
+
+private fun Painter.auroraVeil() {
+    for (band in 0 until 4) {
+        var lastx = 0f
+        var lasty = 0f
+        for (i in 0..220) {
+            val u = F(i) / 220f
+            val level = sp(fr(u * 0.8f + F(band) * 0.13f))
+            val y = F(H) * (0.34f + 0.12f * F(band)) + sin(u * 7f + travel * 0.9f + F(band) * 1.8f) * F(H) * 0.07f +
+                sin(u * 17f - time * 1.3f + F(band)) * F(H) * 0.025f
+            val x = u * F(W)
+            val tall = F(H) * (0.04f + level * level * 0.30f * (1f + 0.35f * beat))
+            val tone = F(band) * 30f + u * 60f
+            seg(x, y, x, y - tall, tone, 1, 0.35f + level * 0.5f)
+            seg(x, y - tall, x, y - tall * 1.7f, tone + 30f, 0, 0.25f)
+            if (i > 0) seg(lastx, lasty, x, y, tone, 2, 0.9f)
+            if (i % 11 == 0 && level > 0.5f) pt(x, y - tall, tone, 3, level)
+            lastx = x
+            lasty = y
+        }
+    }
+    glow(F(W) * 0.5f, F(H) * 0.55f, F(W) * 0.55f, F(H) * 0.28f, 40f, 0.10f + 0.25f * bass)
+}
+
 /** One visualisation: either drawn point by point ([scene]) or computed per pixel ([shader]). */
-class Viz internal constructor(val name: String, internal val scene: (Painter.() -> Unit)?, val shader: String?)
+class Viz internal constructor(val name: String, internal val scene: (Painter.() -> Unit)?, val shader: String?,
+    internal val hue: Float = -1f, internal val ref: Float = 0f, internal val range: Float = 0f)
 
 private const val HEAD = """
 uniform shader data;
@@ -538,19 +598,28 @@ half4 light(float3 c) { float3 m = 1.0 - exp(-c * (1.5 + 0.9 * snare + 0.4 * hat
 private const val KALEIDOSCOPE = HEAD + """
 half4 main(float2 p) {
     float2 uv = centred(p);
-    float r = length(uv);
-    float wedge = 6.28318 / 12.0;
-    float a = abs(mod(atan(uv.y, uv.x) + time * 0.10, wedge) - wedge * 0.5);
-    float2 q = float2(cos(a), sin(a)) * r * (2.6 - bass * 1.0 - beat * 0.25);
+    float px = 1.5 / min(size.x, size.y);
+    float r = length(uv) * (1.0 - 0.08 * bass - 0.07 * beat);
+    float wedge = 6.28318 / 10.0;
+    float a = abs(mod(atan(uv.y, uv.x) + time * 0.09, wedge) - wedge * 0.5);
+    float2 q = float2(cos(a), sin(a)) * r;
+    float3 violet = float3(0.55, 0.15, 1.0);
+    float3 cyan = float3(0.05, 0.85, 1.0);
     float3 col = float3(0.0);
     for (int i = 0; i < 6; i++) {
-        q = abs(q) / max(dot(q, q), 0.18) - float2(0.9 + 0.12 * sin(time * 0.23), 0.5 + mid * 0.3);
-        float d = abs(length(q) - 0.55);
-        col += neon(float(i) * 0.16 + r * 0.8 - travel * 0.08) * (0.010 / (d + 0.012)) * (0.5 + 1.2 * spec(float(i) / 7.0));
+        float f = float(i);
+        float level = spec(f / 7.0);
+        float c = 0.10 + 0.13 * f;
+        float2 d = q - float2(c, 0.028 * sin(travel * 1.1 + f * 1.7));
+        float gem = abs(abs(d.x) * 0.9 + abs(d.y) * 1.6 - 0.045 - 0.055 * level);
+        col += mix(cyan, violet, f / 5.0) * (px * 1.6 / (gem + px)) * (0.35 + level);
+        float arc = abs(r - c - 0.065 - 0.018 * cos(a * 30.0) * (0.4 + level));
+        col += mix(violet, cyan, f / 5.0) * (px * 0.7 / (arc + px)) * (0.20 + 0.7 * level);
     }
-    col *= ease(1.15, 0.1, r);
-    col += neon(time * 0.05) * bass * beat * 0.05 / (r + 0.04);
-    return light(col * col * 0.9);
+    col += cyan * (0.004 / (abs(r - 0.05 - 0.03 * bass) + 0.004));
+    col *= ease(1.2, 0.25, r);
+    col = max(col - 0.08, 0.0);
+    return light(col * col * 1.1 + col * 0.18);
 }
 """
 
@@ -599,17 +668,19 @@ half4 main(float2 p) {
 """
 
 val VISUALS = listOf(
-    Viz("Particle Waves", { particleWaves() }, null),
-    Viz("Spike Halo", { spikeHalo() }, null),
-    Viz("Sound Ripple", { soundRipple() }, null),
+    Viz("Particle Waves", { particleWaves() }, null, 278f, 262f, 38f),
+    Viz("Spike Halo", { spikeHalo() }, null, 105f, 96f, 38f),
+    Viz("Sound Ripple", { soundRipple() }, null, 200f, 220f, 32f),
     Viz("Kaleidoscope", null, KALEIDOSCOPE),
     Viz("Emerald Star", null, EMERALD_STAR),
-    Viz("Light Rain", { lightRain() }, null),
-    Viz("Prism Strands", { prismStrands() }, null),
-    Viz("Wire Waves", { wireWaves() }, null),
-    Viz("Hyper Tunnel", { hyperTunnel() }, null),
-    Viz("Galaxy", { galaxy() }, null),
-    Viz("Pulse Sphere", { pulseSphere() }, null))
+    Viz("Light Rain", { lightRain() }, null, 170f, 190f, 30f),
+    Viz("Prism Strands", { prismStrands() }, null, 315f, 0f, 55f),
+    Viz("Wire Waves", { wireWaves() }, null, 185f, 220f, 45f),
+    Viz("Hyper Tunnel", { hyperTunnel() }, null, 255f, 230f, 40f),
+    Viz("Galaxy", { galaxy() }, null, 225f, 270f, 45f),
+    Viz("Pulse Sphere", { pulseSphere() }, null, 195f, 220f, 40f),
+    Viz("Solar Bloom", { solarBloom() }, null, 32f, 60f, 28f),
+    Viz("Aurora Veil", { auroraVeil() }, null, 155f, 75f, 45f))
 
 fun currentVisual(): Viz = VISUALS.firstOrNull { it.name == Prefs.visualName } ?: VISUALS[0]
 fun visualFavorites(): List<String> = Prefs.visualFavs.split("|").filter { it.isNotEmpty() }
@@ -698,13 +769,17 @@ fun VisualStage(modifier: Modifier = Modifier) {
     Canvas(modifier.semantics { contentDescription = "Visualisation ${viz.name}" }) {
         frame   // read so that every new frame redraws
         drawRect(Color.Black)
-        val scene = viz.scene ?: VISUALS[0].scene
+        val used = if (viz.scene != null) viz else VISUALS[0]
+        val scene = used.scene
         val content: (android.graphics.Canvas, Int, Int) -> Unit = { c, w, h ->
             c.drawColor(android.graphics.Color.BLACK)
             if (Build.VERSION.SDK_INT >= 33 && shader != null && paintShader(shader, data, bitmap, w.toFloat(), h.toFloat())) {
                 c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply { this.shader = fx })
             } else if (scene != null) {
-                painter.begin(c, w, h, data); painter.scene(); painter.flush()
+                val zoom = 1f + .05f * data.beat + .015f * data.bass
+                c.save(); c.scale(zoom, zoom, w / 2f, h / 2f)
+                painter.begin(c, w, h, data); painter.tune(used); painter.scene(); painter.flush()
+                c.restore()
             }
         }
         drawIntoCanvas { canvas ->
@@ -725,7 +800,7 @@ fun VisualThumb(viz: Viz, modifier: Modifier = Modifier) {
             val bmp = Bitmap.createBitmap(640, 288, Bitmap.Config.ARGB_8888)
             val c = android.graphics.Canvas(bmp)
             c.drawColor(android.graphics.Color.BLACK)
-            Painter().apply { begin(c, 640, 288, data); viz.scene.invoke(this); flush() }
+            Painter().apply { begin(c, 640, 288, data); tune(viz); viz.scene.invoke(this); flush() }
             bmp.asImageBitmap()
         }
         Image(picture, viz.name, modifier, contentScale = ContentScale.Crop)
