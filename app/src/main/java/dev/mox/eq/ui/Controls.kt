@@ -517,7 +517,6 @@ fun Knob(value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float)
     val f = ((value - range.start) / span).coerceIn(0f, 1f)
     val shown by animateFloatAsState(f, tween(lk.ms(90)), label = "mox-knob")
     val of = ((origin - range.start) / span).coerceIn(0f, 1f)
-    val needle = if (turning) ((live - range.start) / span).coerceIn(0f, 1f) else shown
     val density = androidx.compose.ui.platform.LocalDensity.current
     val vctx = androidx.compose.ui.platform.LocalContext.current
     var acc by remember { mutableFloatStateOf(value) }
@@ -525,6 +524,7 @@ fun Knob(value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float)
     var live by remember { mutableFloatStateOf(value) }
     var dirty by remember { mutableStateOf(false) }
     var sentAt by remember { mutableLongStateOf(0L) }
+    val needle = if (turning) ((live - range.start) / span).coerceIn(0f, 1f) else shown
     // How far the straight-line reading has moved the value while the path was not yet known to be a circle.
     var loose by remember { mutableFloatStateOf(0f) }
     var side by remember { mutableFloatStateOf(1f) }
