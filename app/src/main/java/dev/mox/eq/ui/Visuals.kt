@@ -46,15 +46,14 @@ class VizData {
     val history = Array(64) { FloatArray(64) }          // oldest first
     var bass = 0f; var mid = 0f; var high = 0f; var beat = 0f; var time = 0f; var travel = 0f
     var snare = 0f; var hat = 0f
-    /** Seconds since each of the last four kicks, newest first. */
-    val kicks = floatArrayOf(9f, 9f, 9f, 9f)
-    var lod = 1f
     private var peak = .5f
     private val binPeak = FloatArray(64)
     private val previous = FloatArray(64)
     private val usual = floatArrayOf(.02f, .02f, .02f)        // typical rise per band: kick, snare, hat
     private var sinceRow = 0f
     private var kickHit = 0f; private var snareHit = 0f; private var hatHit = 0f
+    /** Slowly follows how loud the music is; sets the brightness of the whole picture. */
+    var glow = .6f
     /** Row 0 spectrum, row 1 waveform, rows 2..33 recent history. Read by the shaders. */
     val pixels = IntArray(64 * 34)
 
@@ -74,41 +73,32 @@ class VizData {
             // Every band has its own gain, so quiet highs move as fully as loud bass.
             binPeak[i] = max(max(binPeak[i] - dt * .16f, raw[i]), peak - .34f)
             val target = ((raw[i] - (binPeak[i] - .30f)) / .30f).coerceIn(0f, 1f)
-            level[i] = if (target > level[i]) level[i] + (target - level[i]) * .65f else level[i] + (target - level[i]) * min(1f, dt * 8f)
-        }
-        // Neighbouring bands are blended a little so shapes flow instead of jittering.
-        var left = level[0]
-        for (i in 0 until 64) {
-            val here = level[i]
-            level[i] = left * .2f + here * .6f + level[min(i + 1, 63)] * .2f
-            left = here
+            level[i] += (target - level[i]) * min(1f, dt * if (target > level[i]) 13f else 5f)
         }
         // Hits are found separately in each range by how sharply it rises.
         fun rise(from: Int, to: Int): Float { var s = 0f; for (i in from until to) s += max(0f, raw[i] - previous[i]); return s / (to - from) }
         val rises = floatArrayOf(rise(0, 10), rise(14, 40), rise(42, 64))
         raw.copyInto(previous)
-        for (k in 0 until 4) kicks[k] = min(9f, kicks[k] + dt)
-        val decay = dt * 4f
-        kickHit = max(0f, kickHit - decay); snareHit = max(0f, snareHit - decay); hatHit = max(0f, hatHit - decay * 1.4f)
+        val decay = dt * 2.5f
+        kickHit = max(0f, kickHit - decay); snareHit = max(0f, snareHit - decay); hatHit = max(0f, hatHit - decay)
         if (live) {
-            if (rises[0] > usual[0] * 1.7f + .012f) {
-                kickHit = 1f
-                if (kicks[0] > .18f) { for (k in 3 downTo 1) kicks[k] = kicks[k - 1]; kicks[0] = 0f }
-            }
+            if (rises[0] > usual[0] * 1.7f + .012f) kickHit = 1f
             if (rises[1] > usual[1] * 1.6f + .010f) snareHit = 1f
             if (rises[2] > usual[2] * 1.6f + .008f) hatHit = 1f
         }
-        // What the pictures see swells up and settles back, so a hit never appears as a jump.
-        fun glide(now: Float, to: Float) = now + (to - now) * min(1f, dt * if (to > now) 22f else 6f)
-        beat = glide(beat, kickHit); snare = glide(snare, snareHit); hat = glide(hat, hatHit)
+        fun glide(now: Float, to: Float) = now + (to - now) * min(1f, dt * if (to > now) 9f else 3f)
+        beat = glide(beat, kickHit * .8f); snare = glide(snare, snareHit * .7f); hat = glide(hat, hatHit * .6f)
         for (k in 0 until 3) usual[k] += (rises[k] - usual[k]) * min(1f, dt * 2.5f)
         var low = 0f; var top = 0f
         for (i in 0 until 10) { low += level[i]; top = max(top, level[i]) }
         val heavy = (low / 10f * .5f + top * .5f).coerceIn(0f, 1f)
-        bass += (heavy - bass) * min(1f, dt * if (heavy > bass) 18f else 6f)
+        bass += (heavy - bass) * min(1f, dt * if (heavy > bass) 8f else 3.5f)
+        var sum = 0f; for (i in 0 until 64) sum += level[i]
+        val loud = (bass * .65f + sum / 64f * .6f + beat * .25f).coerceIn(0f, 1f)
+        glow += (loud - glow) * min(1f, dt * if (loud > glow) 6f else 2.5f)
         var m = 0f; for (i in 12 until 42) m += level[i]; mid = m / 30f
         var h = 0f; for (i in 42 until 64) h += level[i]; high = h / 22f
-        travel += dt * (.5f + bass * 1.2f + beat * .8f + snare * .4f)     // movement itself follows the hits
+        travel += dt * (.28f + glow * .5f)     // unhurried; louder passages flow a little faster
 
         val scope = if (live) Analyzer.scopeL else null
         for (i in 0 until 64) wave[i] = if (scope != null) (scope[i * scope.size / 64] * 1.8f).coerceIn(-1f, 1f) else .25f * sin(i * .3f + time * 4f)
@@ -132,8 +122,7 @@ class VizData {
                 history[r][i] = (level[i] * e + 0.16f * sin(u * 23f + r * 0.35f) + 0.05f * sin(u * 57f - r * 0.9f)).coerceIn(0f, 1f)
             }
         }
-        time = 9.3f; travel = 14.2f; bass = .8f; mid = .55f; high = .4f; beat = .4f; snare = .3f; hat = .3f
-        kicks[0] = .12f; kicks[1] = .6f; kicks[2] = 1.2f
+        time = 9.3f; travel = 14.2f; bass = .8f; mid = .55f; high = .4f; beat = .55f; snare = .3f; hat = .3f
         pack()
     }
 
@@ -150,8 +139,7 @@ class VizData {
  */
 internal class Painter {
     var W = 1; var H = 1; var time = 0f; var travel = 0f; var bass = 0f; var mid = 0f; var high = 0f; var beat = 0f
-    private var snare = 0f; private var hat = 0f; 
-    private var hueBase = -1f; private var hueRef = 0f; private var hueRange = 0f
+    private var snare = 0f; private var hat = 0f; private var count = 0
     val PI = 3.1415927f; val TAU = 6.2831853f
     private lateinit var data: VizData
     private lateinit var canvas: android.graphics.Canvas
@@ -168,23 +156,12 @@ internal class Painter {
     fun begin(target: android.graphics.Canvas, width: Int, height: Int, d: VizData) {
         canvas = target; W = width.coerceAtLeast(1); H = height.coerceAtLeast(1); data = d
         scale = max(H / 1080f, .55f)
-        time = d.time; travel = d.travel; bass = d.bass; mid = d.mid; high = d.high; beat = d.beat; snare = d.snare; hat = d.hat
+        time = d.time; travel = d.travel; bass = d.bass; mid = d.mid; high = d.high; beat = d.beat; snare = d.snare; hat = d.hat; count = 0
         additive(true)
     }
     private fun additive(on: Boolean) {
         if (Build.VERSION.SDK_INT >= 29) paint.blendMode = if (on) BlendMode.PLUS else null
         else paint.xfermode = if (on) PorterDuffXfermode(PorterDuff.Mode.ADD) else null
-    }
-
-    /** Keeps a picture inside its own colour family; highlights become a pale tint of it, not plain white. */
-    fun tune(viz: Viz) {
-        hueBase = viz.hue; hueRef = viz.ref; hueRange = viz.range
-        colours[48] = if (hueBase < 0f) -1 else android.graphics.Color.HSVToColor(floatArrayOf(hueBase, .28f, 1f))
-    }
-    private fun slot(h: Float): Int {
-        if (h < 0f) return 48
-        val tuned = if (hueBase < 0f) h else hueBase + hueRange * sin((h - hueRef) * PI / 180f)
-        return (fr(tuned / 360f) * 48f).toInt().coerceIn(0, 47)
     }
 
     fun F(i: Int) = i.toFloat()
@@ -204,7 +181,7 @@ internal class Painter {
     fun hs(x: Float, row: Float) = read(data.history[(cl(row) * 63f).toInt()], x)
 
     private fun key(h: Float, size: Int, a: Float): Int {
-        val colour = slot(h)
+        val colour = if (h < 0f) 48 else (fr(h / 360f) * 48f).toInt().coerceIn(0, 47)
         val strength = if (a < .35f) 0 else if (a < .57f) 1 else if (a < .85f) 2 else 3
         return (colour * 4 + size.coerceIn(0, 3)) * 4 + strength
     }
@@ -254,7 +231,7 @@ internal class Painter {
 
     fun glow(cx: Float, cy: Float, rx: Float, ry: Float, h: Float, a: Float) {
         if (rx <= 1f || ry <= 1f) return
-        val base = colours[slot(h)]
+        val base = colours[if (h < 0f) 48 else (fr(h / 360f) * 48f).toInt().coerceIn(0, 47)]
         fun tint(v: Float) = ((v.coerceIn(0f, 1f) * 255f).toInt() shl 24) or (base and 0x00FFFFFF)
         paint.style = Paint.Style.FILL; paint.color = android.graphics.Color.WHITE
         paint.shader = RadialGradient(cx, cy, rx, intArrayOf(tint(a), tint(a * .25f), tint(0f)), floatArrayOf(0f, .5f, 1f), Shader.TileMode.CLAMP)
@@ -366,6 +343,29 @@ private fun Painter.soundRipple() {
     glow(cx, cy, F(H) * 0.35f, F(H) * 0.22f, 200f, 0.25f + 0.7f * bass)
 }
 
+private fun Painter.galaxy() {
+    var cx = F(W) * 0.5f
+    var cy = F(H) * 0.5f
+    for (i in 0 until 9000) {
+        var t = rnd(i)
+        var radius = t * t * 0.75f + t * 0.25f
+        var level = sp(radius * 0.9f)
+        var scatter = (rnd(i + 9001) - 0.5f)
+        var a = F(i % 4) * TAU / 4f + radius * 7.5f - travel * (0.10f + 0.22f * (1f - radius)) + scatter * scatter * scatter * 3.0f + scatter * 0.12f
+        var r = radius * F(H) * 0.92f * (1f + 0.10f * beat * (1f - radius))
+        var lift = (rnd(i + 77) - 0.5f) * F(H) * 0.07f * (1f - radius) + sin(radius * 30f - travel * 3f) * level * level * F(H) * 0.055f
+        var x = cx + cos(a) * r * 1.30f
+        var y = cy + sin(a) * r * 0.55f - lift + cos(a) * r * 0.14f
+        var tone = 210f + 130f * radius + 40f * sin(F(i % 4) * 1.7f) - 30f * level
+        var shine = cl(0.25f + level * 0.8f + 0.3f * (1f - radius))
+        pt(x, y, tone, pickInt(rnd(i + 5) > 0.80f, 2f, 1f), shine + 0.25f)
+        if (i % 90 == 0) { pt(x, y, tone, 3, 1f); pt(x, y, -1f, 1, shine) }
+    }
+    for (i in 0 until 260) { pt(rnd(i + 3) * F(W), rnd(i + 911) * F(H), -1f, 0, 0.2f + 0.5f * high * rnd(i)) }
+    glow(cx, cy, F(H) * (0.30f + 0.12f * bass), F(H) * 0.15f, 35f, 0.55f + 0.6f * beat)
+    glow(cx, cy, F(H) * 0.07f, F(H) * 0.05f, -1f, 0.8f)
+}
+
 private fun Painter.pulseSphere() {
     var cx = F(W) * 0.5f
     var cy = F(H) * 0.5f
@@ -414,57 +414,8 @@ private fun Painter.pulseSphere() {
 }
 
 
-private fun Painter.solarBloom() {
-    val cx = F(W) * 0.5f
-    val cy = F(H) * 0.5f
-    for (ring in 0 until 7) {
-        val petals = 4 + ring % 3 * 2
-        val turn = time * (if (ring % 2 == 0) 0.12f else -0.09f)
-        val base = F(H) * (0.07f + 0.052f * F(ring)) * (1f + 0.09f * beat)
-        var lastx = 0f
-        var lasty = 0f
-        for (i in 0..420) {
-            val a = TAU * F(i) / 420f
-            val level = sp(ab(fr(F(i) / 420f * F(petals)) * 2f - 1f) * 0.8f + F(ring) * 0.02f)
-            val r = base + level * level * F(H) * 0.10f + sin(a * F(petals * 3) - travel * 2f) * F(H) * 0.006f
-            val x = cx + cos(a + turn) * r
-            val y = cy + sin(a + turn) * r
-            val tone = F(ring) * 25f + level * 60f
-            if (i > 0) seg(lastx, lasty, x, y, tone, if (ring < 2) 2 else 1, 0.45f + level * 0.55f)
-            if (i % 15 == 0 && level > 0.55f) { pt(x, y, tone, 3, level); pt(x, y, -1f, 1, level) }
-            lastx = x
-            lasty = y
-        }
-    }
-    glow(cx, cy, F(H) * (0.20f + 0.08f * bass), F(H) * (0.20f + 0.08f * bass), 20f, 0.25f + 0.4f * beat)
-}
-
-private fun Painter.auroraVeil() {
-    for (band in 0 until 4) {
-        var lastx = 0f
-        var lasty = 0f
-        for (i in 0..220) {
-            val u = F(i) / 220f
-            val level = sp(fr(u * 0.8f + F(band) * 0.13f))
-            val y = F(H) * (0.34f + 0.12f * F(band)) + sin(u * 7f + travel * 0.9f + F(band) * 1.8f) * F(H) * 0.07f +
-                sin(u * 17f - time * 1.3f + F(band)) * F(H) * 0.025f
-            val x = u * F(W)
-            val tall = F(H) * (0.04f + level * level * 0.30f * (1f + 0.35f * beat))
-            val tone = F(band) * 30f + u * 60f
-            seg(x, y, x, y - tall, tone, 1, 0.35f + level * 0.5f)
-            seg(x, y - tall, x, y - tall * 1.7f, tone + 30f, 0, 0.25f)
-            if (i > 0) seg(lastx, lasty, x, y, tone, 2, 0.9f)
-            if (i % 11 == 0 && level > 0.5f) pt(x, y - tall, tone, 3, level)
-            lastx = x
-            lasty = y
-        }
-    }
-    glow(F(W) * 0.5f, F(H) * 0.55f, F(W) * 0.55f, F(H) * 0.28f, 40f, 0.10f + 0.25f * bass)
-}
-
 /** One visualisation: either drawn point by point ([scene]) or computed per pixel ([shader]). */
-class Viz internal constructor(val name: String, internal val scene: (Painter.() -> Unit)?, val shader: String?,
-    internal val hue: Float = -1f, internal val ref: Float = 0f, internal val range: Float = 0f)
+class Viz internal constructor(val name: String, internal val scene: (Painter.() -> Unit)?, val shader: String?)
 
 private const val HEAD = """
 uniform shader data;
@@ -477,18 +428,19 @@ uniform float high;
 uniform float beat;
 uniform float snare;
 uniform float hat;
-uniform float4 kicks;
-uniform float lod;
 float spec(float x) { return data.eval(float2(clamp(x, 0.0, 1.0) * 63.0 + 0.5, 0.5)).r; }
 float wave(float x) { return data.eval(float2(clamp(x, 0.0, 1.0) * 63.0 + 0.5, 1.5)).r * 2.0 - 1.0; }
 float past(float x, float row) { return data.eval(float2(clamp(x, 0.0, 1.0) * 63.0 + 0.5, 2.5 + clamp(row, 0.0, 31.0))).r; }
 float ease(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
 float3 neon(float t) { return 0.5 + 0.5 * cos(6.28318 * (float3(t) + float3(0.0, 0.33, 0.67))); }
 float hash(float2 q) { return fract(sin(dot(q, float2(12.9898, 78.233))) * 43758.5453); }
-float pulse(float r, float age) { float d = (r - age * 0.9) * 11.0; return exp(-d * d) * exp(-age * 2.2); }
-float ripple(float r) { return pulse(r, kicks.x) + pulse(r, kicks.y) + pulse(r, kicks.z) + pulse(r, kicks.w); }
-float2 centred(float2 p) { float2 c = (p - size * 0.5) / min(size.x, size.y); return c * (1.0 - 0.055 * beat - 0.07 * ripple(length(c))); }
-half4 light(float3 c) { float3 m = 1.0 - exp(-c * 1.8); return half4(m.r, m.g, m.b, 1.0); }
+float2 centred(float2 p) { return (p - size * 0.5) / min(size.x, size.y); }
+half4 light(float3 c) {
+    float3 m = 1.0 - exp(-c * 1.8);
+    float grey = dot(m, float3(0.299, 0.587, 0.114));
+    m = clamp(mix(float3(grey), m, 1.22), 0.0, 1.0);
+    return half4(m.r, m.g, m.b, 1.0);
+}
 """
 
 private const val KALEIDOSCOPE = HEAD + """
@@ -531,381 +483,6 @@ half4 main(float2 p) {
 }
 """
 
-private const val REACTOR = HEAD + """
-half4 main(float2 p) {
-    float2 uv = centred(p);
-    float r = length(uv) + 0.0001;
-    float a = atan(uv.y, uv.x);
-    float depth = log(r) * 3.2 - travel * 0.55;
-    float ring = floor(depth);
-    float inRing = fract(depth);
-    float sectors = 6.0 + 2.0 * mod(ring, 3.0);
-    float turn = a / 6.28318 * sectors + sin(time * 0.3 + ring * 1.7) * 0.9;
-    float cell = floor(turn);
-    float inCell = fract(turn);
-    float id = hash(float2(mod(ring, 40.0), mod(cell, sectors)));
-    float level = spec(id * 0.8);
-    float edge = ease(0.02, 0.09, inRing) * ease(0.98, 0.80, inRing) * ease(0.02, 0.07, inCell) * ease(0.98, 0.93, inCell);
-    float lit = ease(0.25, 0.75, id * 0.65 + level * 0.65);
-    float3 warm = mix(float3(0.9, 0.08, 0.02), float3(1.0, 0.78, 0.08), fract(id * 7.0));
-    float3 col = warm * edge * (0.07 + lit * (0.5 + 0.9 * level));
-    float rim = abs(inRing - 0.5);
-    col += float3(0.5, 0.9, 0.15) * (0.006 / (abs(rim - 0.47) + 0.012)) * 0.35;
-    col *= ease(0.04, 0.22, r) * ease(1.35, 0.35, r);
-    col += float3(0.08, 0.1, 0.9) * (0.018 / (r * r + 0.018)) * (0.5 + 0.8 * bass);
-    return light(col * 1.25);
-}
-"""
-
-private const val HYPER_TUNNEL = HEAD + """
-half4 main(float2 p) {
-    float2 uv = centred(p) - float2(0.09 * sin(time * 0.41), 0.07 * cos(time * 0.33));
-    float r = length(uv) + 0.0001;
-    float a = atan(uv.y, uv.x) / 6.28318;
-    float z = 0.32 / r + travel * 0.55;
-    float tw = a + 0.07 * sin(z * 0.6 + time * 0.2) + z * 0.018;
-    float level = spec(abs(fract(tw * 2.0) - 0.5) * 1.6);
-    float ribs = abs(fract(tw * 14.0) - 0.5);
-    float hoops = abs(fract(z * 1.6) - 0.5);
-    float3 hue = neon(z * 0.07 + 0.55 + 0.12 * sin(tw * 12.566));
-    float3 col = hue * (0.022 / (ribs + 0.03)) * (0.35 + level);
-    col += neon(z * 0.07 + 0.8) * (0.018 / (hoops + 0.025)) * (0.45 + 0.6 * bass);
-    float streak = pow(0.5 + 0.5 * sin(tw * 87.965 + floor(z * 3.0) * 2.4), 12.0);
-    col += hue * streak * level * 0.8;
-    col *= ease(0.015, 0.32, r) * (0.55 + 0.6 * r);
-    return light(col);
-}
-"""
-
-private const val GALAXY = HEAD + """
-float vnoise(float2 q) {
-    float2 i = floor(q);
-    float2 f = fract(q);
-    float2 u = float2(f.x * f.x * (3.0 - 2.0 * f.x), f.y * f.y * (3.0 - 2.0 * f.y));
-    return mix(mix(hash(i), hash(i + float2(1.0, 0.0)), u.x), mix(hash(i + float2(0.0, 1.0)), hash(i + float2(1.0, 1.0)), u.x), u.y);
-}
-half4 main(float2 p) {
-    float2 uv = centred(p);
-    float2 d = float2(uv.x * 0.94 + uv.y * 0.34, (uv.y * 0.94 - uv.x * 0.34) * 1.75) * (1.0 - 0.06 * beat);
-    float r = length(d) + 0.0001;
-    float swirl = atan(d.y, d.x) - log(r) * 2.4 + travel * 0.16;
-    float2 s = float2(cos(swirl), sin(swirl)) * (r * 7.0);
-    float dust = vnoise(s * 1.3) * 0.55 + vnoise(s * 3.1) * 0.3 + vnoise(s * 7.3) * 0.15;
-    float arm = pow(0.5 + 0.5 * cos(swirl * 2.0 + dust * 2.2), 2.6);
-    float level = spec(clamp(r * 0.9, 0.0, 1.0));
-    float3 tint = mix(float3(1.0, 0.45, 0.2), float3(0.25, 0.35, 1.0), ease(0.05, 0.45, r));
-    tint = mix(tint, float3(0.85, 0.12, 0.75), ease(0.4, 0.85, r));
-    float3 col = tint * arm * dust * dust * 3.4 * exp(-r * 2.3) * (0.7 + 1.1 * level);
-    col += float3(1.0, 0.55, 0.25) * exp(-r * 11.0) * (0.7 + 0.5 * bass);
-    float2 g = s * 5.0;
-    float h = hash(floor(g));
-    float star = ease(0.93, 1.0, h) * ease(0.5, 0.05, length(fract(g) - float2(0.5, 0.5)));
-    col += mix(float3(0.5, 0.7, 1.0), float3(1.0, 0.6, 0.9), fract(h * 91.0)) * star * (0.3 + arm) * exp(-r * 1.2) * 2.0;
-    return light(col);
-}
-"""
-
-private const val LIGHT_RAIN = HEAD + """
-half4 main(float2 p) {
-    float2 uv = p / size;
-    float floorLine = 0.74;
-    bool under = uv.y > floorLine;
-    float y = uv.y;
-    float x = uv.x;
-    if (under) { y = floorLine - (uv.y - floorLine) * 1.8; x = x + 0.006 * sin(uv.y * 190.0 - travel * 3.0); }
-    float3 col = float3(0.0);
-    for (int i = 0; i < 3; i++) {
-        float f = float(i);
-        float n = 38.0 + f * 27.0;
-        float gx = x * n * size.x / (size.y * 2.0) + f * 11.3;
-        float id = floor(gx);
-        float h = hash(float2(id, f));
-        float level = spec(fract(id * 0.061 + f * 0.17));
-        float head = fract(h * 5.0 + travel * (0.12 + 0.1 * h)) * 1.5 - 0.2;
-        float len = 0.12 + 0.42 * level;
-        float tail = clamp(1.0 - (head - y) / len, 0.0, 1.0) * ease(0.006, -0.002, y - head);
-        float thin = ease(0.34, 0.04, abs(fract(gx) - 0.5));
-        float3 tint = mix(float3(0.0, 0.85, 0.75), float3(0.35, 0.3, 1.0), fract(h * 3.0));
-        col += tint * tail * tail * thin * (0.4 + 1.3 * level) * (1.0 - f * 0.22);
-    }
-    if (under) col *= 0.42 * ease(1.05, floorLine, uv.y);
-    col += float3(0.05, 0.7, 0.65) * (0.0025 / (abs(uv.y - floorLine) + 0.004)) * (0.3 + 0.9 * bass) * ease(0.6, 0.0, abs(uv.x - 0.5));
-    return light(col * 1.2);
-}
-"""
-
-private const val PRISM_STRANDS = HEAD + """
-half4 main(float2 p) {
-    float2 uv = centred(p);
-    float x = p.x / size.x;
-    float env = ease(0.0, 0.22, x) * ease(1.0, 0.78, x);
-    float3 col = float3(0.0);
-    for (int i = 0; i < 14; i++) {
-        float f = float(i) / 13.0;
-        float level = spec(abs(x - 0.5) * 1.5 + f * 0.1);
-        float y = (sin(x * 7.0 + travel * 0.75 + f * 4.2) * (0.07 + 0.17 * level) + sin(x * 15.0 - travel * 0.45 + f * 9.0) * 0.035 * (1.0 + mid)) * env * (1.0 + 0.2 * beat);
-        y += (f - 0.5) * 0.09 * sin(x * 3.14159 * 2.0 + time * 0.5);
-        float d = abs(uv.y - y);
-        col += neon(f * 0.75 + x * 0.35 - time * 0.03) * (0.0017 / (d + 0.0017) + 0.0007 / (d * d * 30.0 + 0.012)) * (0.45 + 0.8 * level);
-    }
-    col *= 0.25 + 0.75 * env;
-    col = max(col - 0.04, 0.0);
-    return light(col);
-}
-"""
-
-private const val WIRE_WAVES = HEAD + """
-half4 main(float2 p) {
-    float2 uv = p / size;
-    float horizon = 0.30;
-    float3 col = mix(float3(0.015, 0.0, 0.05), float3(0.09, 0.0, 0.14), ease(0.0, horizon, uv.y));
-    float sun = length(float2((uv.x - 0.5) * size.x / size.y, uv.y - horizon));
-    col += float3(1.0, 0.2, 0.55) * ease(0.19, 0.185, sun) * ease(0.0, 0.01, horizon - uv.y) * step(0.25, fract(uv.y * 38.0) + (horizon - uv.y) * 4.0) * 0.75;
-    col += float3(0.8, 0.1, 0.6) * exp(-sun * 7.0) * (0.2 + 0.35 * bass);
-    for (int i = 0; i < 30; i++) {
-        float f = float(i) / 29.0;
-        float depth = f * f;
-        float base = horizon + 0.012 + depth * 0.68;
-        float wide = 0.45 + depth * 1.7;
-        float x = (uv.x - 0.5) / wide + 0.5;
-        float side = ease(0.04, 0.4, abs(x - 0.5));
-        float level = past(abs(x - 0.5) * 1.8, float(i) + 2.0);
-        float lift = (level * level * (0.35 + side) + 0.05 * sin(x * 23.0 + float(i) * 1.3 + travel)) * (0.05 + 0.2 * depth) + 0.09 * ripple(abs(x - 0.5) * 1.4) * depth;
-        float y = base - lift;
-        float d = uv.y - y;
-        if (d > 0.0) col *= 0.35;
-        float3 tint = mix(float3(0.65, 0.1, 1.0), float3(0.0, 0.95, 0.9), f);
-        col += tint * (0.0011 / (abs(d) + 0.0012)) * (0.25 + 0.75 * f);
-    }
-    return light(col);
-}
-"""
-
-private const val LOTUS = HEAD + """
-half4 main(float2 p) {
-    float2 uv = centred(p);
-    float r = length(uv);
-    float a = atan(uv.y, uv.x);
-    float3 col = float3(0.0);
-    for (int i = 0; i < 7; i++) {
-        float f = float(i);
-        float level = spec(f / 8.0);
-        float n = 6.0 + mod(f, 3.0) * 3.0;
-        float spin = travel * 0.09 * (mod(f, 2.0) * 2.0 - 1.0);
-        float petal = abs(sin((a + spin) * n * 0.5));
-        float edge = 0.07 + 0.065 * f + (0.035 + 0.06 * level) * sqrt(petal) + 0.012 * beat;
-        float d = abs(r - edge);
-        float3 tint = mix(float3(1.0, 0.62, 0.1), float3(0.95, 0.05, 0.5), ease(0.0, 3.0, f));
-        tint = mix(tint, float3(0.35, 0.15, 1.0), ease(3.0, 6.0, f));
-        col += tint * (0.0022 / (d + 0.0022)) * (0.55 + level);
-        col += tint * ease(0.07, 0.0, edge - r) * step(r, edge) * 0.12 * (0.4 + level);
-    }
-    col += float3(1.0, 0.5, 0.08) * exp(-r * 18.0) * (0.35 + 0.4 * bass);
-    col = max(col - 0.03, 0.0);
-    return light(col * 0.9);
-}
-"""
-
-private const val RIPPLE_DISC = HEAD + """
-half4 main(float2 p) {
-    float2 uv = (p - size * 0.5) / min(size.x, size.y);
-    uv.y = uv.y - 0.04;
-    uv = uv / (1.0 + 0.45 * uv.y);
-    float tilt = 0.40;
-    float3 col = float3(0.0);
-    for (int i = 0; i < 38; i++) {
-        float f = float(i);
-        float R = 0.028 + f * 0.0245;
-        float row = 31.0 - R * 31.0;
-        float level = past(0.07, row) * 0.55 + past(0.3, row) * 0.45;
-        float h = 0.17 * level * level * (1.1 - 0.5 * R) + 0.09 * ripple(R);
-        float count = floor(R * 210.0) + 8.0;
-        float stepA = 6.28318 / count;
-        float a = atan((uv.y + h) / tilt, uv.x);
-        float cell = floor(a / stepA);
-        float aa = (cell + 0.5) * stepA;
-        float wob = 0.035 * spec(abs(sin(aa * 2.0 + f * 0.21))) * sin(aa * 6.0 + travel);
-        float2 pos = float2(R * cos(aa), R * sin(aa) * tilt - h - wob);
-        float2 d = uv - pos;
-        float s = 0.0036 + 0.0050 * level;
-        float dd = dot(d, d);
-        float glow = exp(-dd / (s * s)) + 0.10 * s * s / (dd + s * s * 0.4);
-        float pick = hash(float2(f, mod(cell, count)));
-        float3 tint = mix(float3(0.10, 0.22, 1.0), float3(0.75, 0.85, 1.0), ease(0.03, 0.14, h));
-        if (pick > 0.78) tint = float3(1.0, 0.62, 0.06);
-        col += tint * glow * (0.40 + 1.5 * h / 0.17);
-        float stem = ease(0.0022, 0.0004, abs(d.x)) * step(0.0, d.y) * ease(h + wob + 0.001, 0.0, d.y);
-        col += tint * stem * 0.22;
-    }
-    col *= ease(1.25, 0.45, length(float2(uv.x * 0.9, uv.y * 1.7)));
-    return light(col);
-}
-"""
-
-private const val NEON_SPHERE = HEAD + """
-half4 main(float2 p) {
-    float2 uv = centred(p);
-    float r = length(uv) + 0.0001;
-    float ang = atan(uv.y, uv.x) / 6.28318 + 0.5;
-    float sp = spec(abs(fract(ang * 3.0 + time * 0.03) - 0.5) * 1.6);
-    float R = 0.30 + 0.035 * bass + 0.03 * beat + 0.055 * sp * sp * hash(float2(floor(ang * 42.0), 3.0));
-    float3 col = float3(0.0);
-    float cy = cos(travel * 0.17);
-    float sy = sin(travel * 0.17);
-    float cx = cos(0.5 + 0.2 * sin(time * 0.23));
-    float sx = sin(0.5 + 0.2 * sin(time * 0.23));
-    if (r < R) {
-        float zz = sqrt(R * R - r * r);
-        for (int s = 0; s < 2; s++) {
-            float side = 1.0 - 2.0 * float(s);
-            float3 n0 = float3(uv.x, uv.y, zz * side) / R;
-            float3 n1 = float3(n0.x, n0.y * cx - n0.z * sx, n0.y * sx + n0.z * cx);
-            float3 n = float3(n1.x * cy - n1.z * sy, n1.y, n1.x * sy + n1.z * cy);
-            float web = 0.0;
-            for (int k = 0; k < 6; k++) {
-                float g = float(k);
-                float u = mod(g, 2.0) * 2.0 - 1.0;
-                float3 ax = float3(0.0, 0.526 * u, 0.851);
-                if (g > 1.5) ax = float3(0.526 * u, 0.851, 0.0);
-                if (g > 3.5) ax = float3(0.851, 0.0, 0.526 * u);
-                float l = abs(fract(dot(n, ax) * 2.2) - 0.5);
-                web += 0.0045 / (0.5 - l + 0.006);
-            }
-            float3 tint = mix(float3(0.05, 0.95, 0.9), float3(0.85, 0.15, 1.0), ease(-0.7, 0.7, n.y + 0.3 * sin(n.x * 3.0 + time)));
-            col += tint * web * (s == 0 ? 0.65 : 0.22) * (0.65 + 0.8 * sp);
-        }
-        col += float3(0.15, 0.5, 1.0) * pow(r / R, 6.0) * 0.5;
-    }
-    for (int j = 0; j < 3; j++) {
-        if (float(j) <= 2.0 * lod + 0.1) {
-        float g = float(j);
-        float n = 70.0 + g * 37.0;
-        float id = floor(ang * n);
-        float h = hash(float2(id, g + 1.0));
-        float level = spec(fract(h * 3.7) * 0.8);
-        float head = R + fract(h * 9.0 + travel * (0.10 + 0.08 * h)) * (0.30 + 0.25 * level);
-        float len = 0.03 + 0.14 * level * level;
-        float tail = clamp(1.0 - (head - r) / len, 0.0, 1.0) * step(r, head) * step(R, r);
-        float thin = ease(0.42, 0.06, abs(fract(ang * n) - 0.5));
-        float3 tint = h > 0.5 ? float3(0.1, 0.85, 1.0) : float3(0.9, 0.2, 1.0);
-        col += tint * tail * thin * (0.25 + 1.4 * level) * ease(1.0, 0.4, r);
-    }
-    }
-    col += float3(0.25, 0.7, 1.0) * (0.004 / (abs(r - R) + 0.012)) * (0.4 + 0.6 * bass);
-    return light(col);
-}
-"""
-
-private const val STARBURST = HEAD + """
-half4 main(float2 p) {
-    float2 uv = centred(p);
-    float2 q = float2(uv.x * 0.9 + uv.y * 0.44, (uv.y * 0.9 - uv.x * 0.44) * 1.45);
-    float r = length(q) + 0.0001;
-    float a = atan(q.y, q.x);
-    float swirl = a + log(r + 0.04) * (1.1 + 0.5 * sin(time * 0.13)) - travel * 0.13;
-    float3 col = float3(0.0);
-    for (int j = 0; j < 2; j++) {
-        if (j == 0 || lod > 0.5) {
-        float g = float(j);
-        float arms = 24.0 + g * 12.0;
-        float t = swirl / 6.28318 * arms + g * 0.5;
-        float da = (fract(t) - 0.5) * 6.28318 / arms * r;
-        float m = log(r) * 13.0 - travel * 2.2 + g * 0.5;
-        float dm = (fract(m) - 0.5) * r / 13.0;
-        float level = past(fract(mod(floor(t), arms) / arms * 2.0), 31.0 - clamp(r * 26.0, 0.0, 30.0));
-        float s = r * (0.012 + 0.018 * level) + 0.0012;
-        float dd = da * da + dm * dm;
-        float dotg = exp(-dd / (s * s)) + 0.22 * s * s / (dd + s * s);
-        float3 tint = neon(floor(m) * 0.085 + g * 0.4);
-        col += tint * dotg * (0.35 + 2.2 * level * level) * (1.0 - 0.45 * g);
-        col += tint * exp(-da * da / (s * s * 0.25)) * 0.07 * level;
-    }
-    }
-    col *= ease(1.4, 0.35, r);
-    col += float3(1.0, 0.9, 0.05) * (0.0022 * (1.0 + 2.5 * bass) / (r * r + 0.004)) * 0.5;
-    col += float3(0.05, 0.0, 0.16) * ease(1.3, 0.0, r);
-    return light(col);
-}
-"""
-
-private const val VORTEX = HEAD + """
-half4 main(float2 p) {
-    float2 uv = centred(p);
-    float2 q = float2(uv.x * 0.8, (abs(uv.y) - 0.24) * 1.9);
-    float r = length(q) + 0.0001;
-    float a = atan(q.y, q.x) / 6.28318;
-    float spiral = r * 10.0 - a * 2.0 - travel * 0.75;
-    float3 col = float3(0.0);
-    for (int j = 0; j < 2; j++) {
-        if (j == 0 || lod > 0.5) {
-        float g = float(j);
-        float band = floor(spiral - g);
-        float inside = spiral - band;
-        float n = 150.0 + g * 83.0;
-        float id = floor(a * n);
-        float h = hash(float2(mod(id, n), mod(band, 64.0) + g * 7.0));
-        float level = spec(abs(fract(a * 2.0) - 0.5) * 1.3 + 0.1 * h);
-        float tall = 0.25 + 1.55 * level * h + 0.7 * ripple(r);
-        float u = inside / tall;
-        float thin = ease(0.5, 0.05, abs(fract(a * n) - 0.5));
-        float needle = step(u, 1.0) * thin * (1.0 - u * 0.75);
-        float3 tint = mix(float3(0.06, 0.16, 1.0), float3(0.0, 0.9, 0.85), ease(0.15, 0.75, r + 0.2 * h));
-        tint = mix(tint, float3(0.35, 1.0, 0.3), ease(0.7, 1.15, r));
-        col += tint * needle * (0.4 + 1.1 * level);
-        col += tint * step(u, 1.0) * ease(0.12, 0.0, abs(u - 0.93)) * 0.35;
-    }
-    }
-    col *= ease(0.02, 0.18, r) * ease(1.6, 0.5, r);
-    col += float3(0.1, 0.5, 1.0) * exp(-r * 13.0) * (0.4 + 0.7 * bass);
-    return light(col);
-}
-"""
-
-private const val SPECTRUM_HALO = HEAD + """
-half4 main(float2 p) {
-    float2 uv = centred(p);
-    uv.y = uv.y - 0.10;
-    float tilt = 0.30;
-    float R = 0.66 + 0.02 * beat;
-    float3 col = float3(0.0);
-    float2 g = float2(uv.x, uv.y / tilt);
-    float re = length(g);
-    float ga = atan(g.y, g.x);
-    float wavy = re * 17.0 - travel * 1.3 + 0.6 * sin(ga * 7.0 + travel) * spec(abs(sin(ga * 1.5)));
-    float line = 0.035 / (abs(fract(wavy) - 0.5) + 0.06);
-    float3 base = neon(ga / 6.28318 + time * 0.02);
-    col += base * line * 0.22 * ease(1.45, 0.75, re) * ease(0.08, 0.45, re) * (0.5 + spec(clamp(re - 0.4, 0.0, 1.0)));
-    if (abs(uv.x) < R) {
-        float ex = uv.x / R;
-        float yy = sqrt(1.0 - ex * ex) * R * tilt;
-        for (int s = 0; s < 2; s++) {
-            float side = s == 0 ? -1.0 : 1.0;
-            float a = atan(side * sqrt(1.0 - ex * ex), ex);
-            for (int j = 0; j < 2; j++) {
-        if (j == 0 || lod > 0.5) {
-                float fj = float(j);
-                float n = 95.0 + fj * 60.0;
-                float slot = a / 6.28318 * n;
-                float h = hash(float2(mod(floor(slot), n), fj));
-                float level = spec(abs(sin(a * 1.5 + fj * 0.4 + time * 0.07)));
-                float tall = (0.01 + 0.34 * level * level * (0.25 + 0.75 * h * h) + 0.10 * ripple(abs(sin(a * 0.5)))) * (s == 0 ? 0.85 : 1.1);
-                float up = side * yy - uv.y;
-                float inside = step(0.0, up) * step(up, tall);
-                float thin = ease(0.46, 0.08, abs(fract(slot) - 0.5));
-                float3 tint = neon(a / 6.28318 + time * 0.02 + 0.08 * up / (tall + 0.001));
-                col += tint * inside * thin * (0.35 + 0.9 * up / (tall + 0.001)) * (s == 0 ? 0.55 : 1.0);
-                col += tint * thin * exp(-abs(up - tall) * 170.0) * 0.8;
-                col += tint * step(up, 0.0) * ease(-0.12, 0.0, up) * thin * level * 0.30;
-            }
-    }
-            float edge = abs(uv.y - side * yy);
-            col += neon(a / 6.28318 + time * 0.02) * (0.0025 / (edge + 0.003)) * ease(0.07, 0.0, edge) * (0.4 + 0.7 * bass);
-        }
-    }
-    return light(col);
-}
-"""
-
 private const val ORBIT_STREAM = HEAD + """
 half4 main(float2 p) {
     float2 uv = centred(p);
@@ -920,17 +497,17 @@ half4 main(float2 p) {
         float f = float(i);
         float x = fract(f / 9.0 - travel * 0.035) * 3.0 - 1.5;
         float level = spec(fract(f * 0.137));
-        float rr = length(float2((uv.x - x) * 2.3, uv.y)) - (0.22 + 0.13 * level + 0.07 * ripple(abs(x)));
+        float rr = length(float2((uv.x - x) * 2.3, uv.y)) - (0.22 + 0.13 * level);
         col += float3(0.48, 0.30, 0.85) * (0.0022 / (abs(rr) + 0.006) + 0.22 * exp(-rr * rr * 900.0)) * (0.5 + level);
     }
     for (int j = 0; j < 3; j++) {
         float g = float(j);
         float gap = 0.062 + 0.012 * g;
-        float u = uv.x / gap + travel * (1.1 + 0.4 * g) + g * 0.37;
+        float u = uv.x / gap + travel * (0.45 + 0.15 * g) + g * 0.37;
         float id = floor(u);
-        float x = (id + 0.5 - travel * (1.1 + 0.4 * g) - g * 0.37) * gap;
+        float x = (id + 0.5 - travel * (0.45 + 0.15 * g) - g * 0.37) * gap;
         float level = past(fract(abs(x) * 0.55 + g * 0.2), 31.0 - clamp(abs(x) * 24.0, 0.0, 30.0));
-        float y = (g - 1.0) * 0.085 + 0.05 * sin(x * 4.0 + travel * 0.9 + g * 2.0) * (0.4 + level) + 0.05 * ripple(abs(x)) * (g - 1.0);
+        float y = (g - 1.0) * 0.085 + 0.05 * sin(x * 4.0 + travel * 0.9 + g * 2.0) * (0.4 + level);
         float s = (0.007 + 0.019 * level * level) * (g == 1.0 ? 1.2 : 0.85);
         float d = length(uv - float2(x, y));
         float3 tint = mix(float3(1.0, 0.55, 0.75), float3(0.75, 0.7, 1.0), hash(float2(id, g)));
@@ -951,40 +528,6 @@ half4 main(float2 p) {
     }
     col += float3(0.6, 0.5, 1.0) * exp(-uv.y * uv.y * 60.0) * (0.10 + 0.25 * bass);
     return light(col);
-}
-"""
-
-private const val FERRO_MANDALA = HEAD + """
-half4 main(float2 p) {
-    float2 uv = centred(p);
-    float r = length(uv) + 0.0001;
-    float wedge = 6.28318 / 12.0;
-    float a = abs(mod(atan(uv.y, uv.x) - travel * 0.04, wedge) - wedge * 0.5);
-    float2 q = float2(cos(a), sin(a)) * r;
-    float3 col = float3(0.0);
-    float level = spec(clamp(r * 1.1, 0.0, 1.0));
-    float zoom = log(r) * 3.0 - travel * 0.45;
-    float swell = zoom * 2.2 + 0.5 * sin(a * 36.0) * level;
-    float ring = abs(fract(swell) - 0.5);
-    float3 tint = mix(float3(0.0, 0.85, 0.6), float3(0.15, 0.3, 1.0), 0.5 + 0.5 * sin(zoom * 2.1));
-    tint = mix(tint, float3(1.0, 0.75, 0.1), ease(0.55, 1.0, sin(zoom * 1.3 + 2.0)));
-    col += tint * (0.028 / (ring + 0.05)) * (0.18 + 0.9 * level);
-    for (int k = 0; k < 3; k++) {
-        float f = float(k);
-        float turn = f * 1.0472 + time * 0.03;
-        float v = (q.x * cos(turn) + q.y * sin(turn)) * (17.0 + 4.0 * bass) - travel * 0.5;
-        col += tint * (0.006 / (abs(fract(v) - 0.5) + 0.03)) * (0.35 + level);
-    }
-    float2 c = float2(0.30 + 0.05 * bass, 0.0);
-    for (int m = 0; m < 3; m++) {
-        float f = float(m);
-        float d = abs(length(q - c * (1.0 + f * 0.75)) - (0.045 + 0.02 * f) - 0.04 * spec(0.2 + 0.25 * f));
-        col += mix(float3(0.9, 1.0, 0.4), float3(0.1, 1.0, 0.9), f * 0.5) * (0.0035 / (d + 0.0035));
-    }
-    col *= ease(1.3, 0.25, r) * ease(0.0, 0.07, r);
-    col += float3(0.3, 1.0, 0.7) * exp(-r * 22.0) * (0.4 + bass);
-    col = max(col - 0.05, 0.0);
-    return light(col * 0.9);
 }
 """
 
@@ -1017,8 +560,8 @@ half4 main(float2 p) {
     for (int i = 0; i < 9; i++) {
         float f = float(i);
         float level = spec(f / 10.0);
-        float wobble = sin(atan(uv.y, uv.x) * 8.0 + f * 0.8 + time * 0.3) * (0.014 + 0.02 * level);
-        float d = abs(r - 0.10 - f * 0.085 - wobble - 0.012 * sin(a * 40.0 + travel));
+        float ripple = sin(atan(uv.y, uv.x) * 8.0 + f * 0.8 + time * 0.3) * (0.014 + 0.02 * level);
+        float d = abs(r - 0.10 - f * 0.085 - ripple - 0.012 * sin(a * 40.0 + travel));
         float3 tone = mix(orange, green, ease(1.0, 3.0, f));
         col += tone * (px * 0.6 / (d + px)) * (0.10 + 0.55 * level);
     }
@@ -1034,28 +577,14 @@ half4 main(float2 p) {
 
 val VISUALS = listOf(
     Viz("Particle Waves", { particleWaves() }, null),
-    Viz("Ripple Disc", null, RIPPLE_DISC),
-    Viz("Neon Sphere", null, NEON_SPHERE),
-    Viz("Starburst", null, STARBURST),
-    Viz("Vortex", null, VORTEX),
-    Viz("Spectrum Halo", null, SPECTRUM_HALO),
     Viz("Orbit Stream", null, ORBIT_STREAM),
-    Viz("Ferro Mandala", null, FERRO_MANDALA),
     Viz("Liquid Mirror", null, LIQUID_MIRROR),
-    Viz("Reactor", null, REACTOR),
-    Viz("Spike Halo", { spikeHalo() }, null, 105f, 96f, 38f),
-    Viz("Sound Ripple", { soundRipple() }, null, 200f, 220f, 32f),
+    Viz("Spike Halo", { spikeHalo() }, null),
+    Viz("Sound Ripple", { soundRipple() }, null),
     Viz("Kaleidoscope", null, KALEIDOSCOPE),
     Viz("Emerald Star", null, EMERALD_STAR),
-    Viz("Lotus", null, LOTUS),
-    Viz("Hyper Tunnel", null, HYPER_TUNNEL),
-    Viz("Galaxy", null, GALAXY),
-    Viz("Prism Strands", null, PRISM_STRANDS),
-    Viz("Wire Waves", null, WIRE_WAVES),
-    Viz("Light Rain", null, LIGHT_RAIN),
-    Viz("Pulse Sphere", { pulseSphere() }, null, 195f, 220f, 40f),
-    Viz("Solar Bloom", { solarBloom() }, null, 32f, 60f, 28f),
-    Viz("Aurora Veil", { auroraVeil() }, null, 155f, 75f, 45f))
+    Viz("Galaxy", { galaxy() }, null),
+    Viz("Pulse Sphere", { pulseSphere() }, null))
 
 fun currentVisual(): Viz = VISUALS.firstOrNull { it.name == Prefs.visualName } ?: VISUALS[0]
 fun visualFavorites(): List<String> = Prefs.visualFavs.split("|").filter { it.isNotEmpty() }
@@ -1080,7 +609,6 @@ private fun paintShader(shader: RuntimeShader, data: VizData, bitmap: Bitmap, wi
     shader.setFloatUniform("bass", data.bass); shader.setFloatUniform("mid", data.mid)
     shader.setFloatUniform("high", data.high); shader.setFloatUniform("beat", data.beat)
     shader.setFloatUniform("snare", data.snare); shader.setFloatUniform("hat", data.hat)
-    shader.setFloatUniform("kicks", data.kicks[0], data.kicks[1], data.kicks[2], data.kicks[3]); shader.setFloatUniform("lod", data.lod)
     true
 } catch (e: Exception) { AppLog.add(2, "Visual could not be drawn: ${e.message}", "UI"); false }
 
@@ -1126,9 +654,8 @@ fun VisualStage(modifier: Modifier = Modifier) {
     var frame by remember { mutableIntStateOf(0) }
     // Full resolution while the phone keeps up; it steps down a little only when frames start arriving late.
     val quality = Prefs.visualQuality.coerceIn(0, 3)
-    val best = floatArrayOf(.5f, .66f, .82f, 1f)[quality]
-    val least = floatArrayOf(.4f, .48f, .58f, .85f)[quality]
-    data.lod = quality / 3f
+    val best = floatArrayOf(.6f, .8f, 1f, 1f)[quality]
+    val least = floatArrayOf(.45f, .6f, .7f, 1f)[quality]
     var detail by remember(viz.name, quality) { mutableFloatStateOf(best) }
     DisposableEffect(Unit) { Analyzer.turbo = true; onDispose { Analyzer.turbo = false } }
     LaunchedEffect(viz.name, quality) {
@@ -1138,8 +665,8 @@ fun VisualStage(modifier: Modifier = Modifier) {
                 val dt = ((now - last) / 1e9f).coerceAtMost(.05f)
                 data.update(dt)
                 average += (dt - average) * .08f; since += dt
-                if (since > 1.2f && average > .0225f && detail > least) { detail = max(least, detail - .12f); since = 0f }
-                else if (since > 5f && average < .0175f && detail < best) { detail = min(best, detail + .12f); since = 0f }
+                if (since > 1.2f && average > .0225f && detail > least) { detail = max(least, detail - .1f); since = 0f }
+                else if (since > 5f && average < .0175f && detail < best) { detail = min(best, detail + .1f); since = 0f }
             }
             last = now; frame++
         }
@@ -1149,15 +676,16 @@ fun VisualStage(modifier: Modifier = Modifier) {
     Canvas(modifier.semantics { contentDescription = "Visualisation ${viz.name}" }) {
         frame   // read so that every new frame redraws
         drawRect(Color.Black)
-        val used = if (viz.scene != null) viz else VISUALS[0]
-        val scene = used.scene
+        val scene = viz.scene ?: VISUALS[0].scene
         val content: (android.graphics.Canvas, Int, Int) -> Unit = { c, w, h ->
             c.drawColor(android.graphics.Color.BLACK)
             if (Build.VERSION.SDK_INT >= 33 && shader != null && paintShader(shader, data, bitmap, w.toFloat(), h.toFloat())) {
                 c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply { this.shader = fx })
             } else if (scene != null) {
-                painter.begin(c, w, h, data); painter.tune(used); painter.scene(); painter.flush()
+                painter.begin(c, w, h, data); painter.scene(); painter.flush()
             }
+            // Quiet passages dim the picture, loud ones light it fully.
+            c.drawColor(android.graphics.Color.argb((120 * (1f - data.glow)).toInt().coerceIn(0, 120), 0, 0, 0))
         }
         drawIntoCanvas { canvas ->
             val native = canvas.nativeCanvas
@@ -1177,7 +705,7 @@ fun VisualThumb(viz: Viz, modifier: Modifier = Modifier) {
             val bmp = Bitmap.createBitmap(640, 288, Bitmap.Config.ARGB_8888)
             val c = android.graphics.Canvas(bmp)
             c.drawColor(android.graphics.Color.BLACK)
-            Painter().apply { begin(c, 640, 288, data); tune(viz); viz.scene.invoke(this); flush() }
+            Painter().apply { begin(c, 640, 288, data); viz.scene.invoke(this); flush() }
             bmp.asImageBitmap()
         }
         Image(picture, viz.name, modifier, contentScale = ContentScale.Crop)
