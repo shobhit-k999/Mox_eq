@@ -128,7 +128,7 @@ fun HomeScreen() {
                     IconKey(KEY_NEXT) { stepPreset(1) }
                 }
             }
-            EqGraph(if (window().short) 110.dp else if (landscape) 130.dp else 160.dp, readout = true)
+            EqGraph(if (window().short) 154.dp else if (landscape) 180.dp else 250.dp, readout = true)
             VolumeControls()
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MiniStat("OUTPUT", Profiles.routeName, Modifier.weight(1.3f))

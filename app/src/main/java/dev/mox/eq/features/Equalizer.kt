@@ -39,8 +39,8 @@ fun EqualizerScreen() {
     Panes(left = {
         GraphPermission()
         Panel {
-            if (Nav.eqTab == 1) EqNodeGraph(Modifier.fillMaxWidth().height(if (window().short) 130.dp else 210.dp), EqSel.index) { EqSel.index = it }
-            else EqGraph(if (window().short) 110.dp else 170.dp)
+            if (Nav.eqTab == 1) EqNodeGraph(Modifier.fillMaxWidth().height(if (window().short) 150.dp else 270.dp), EqSel.index) { EqSel.index = it }
+            else EqGraph(if (window().short) 154.dp else 260.dp)
             FlowRow(verticalArrangement = Arrangement.spacedBy(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val pk = remember(AudioState.revision) { AudioState.peakDb() }
                 Column(Modifier.widthIn(min = 110.dp)) {

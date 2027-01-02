@@ -89,7 +89,7 @@ fun EqGraph(height: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier, 
         val seen = it.boundsInRoot(); bounds = seen; Draw.area = seen
         if (readout) Adjust.graphVisible = seen.height > it.size.height * .6f
     }) {
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = shown }) {
+        Box(Modifier.fillMaxSize().padding(top = if (full) 0.dp else 40.dp).graphicsLayer { alpha = shown }) {
             if (Draw.on) DrawableGraph(Modifier.fillMaxSize())
             else Box(Modifier.fillMaxSize().then(if (full) Modifier else Modifier.tap { Full.open(bounds) })) {
                 ResponseGraph(Modifier.fillMaxSize(), spectrum = true)

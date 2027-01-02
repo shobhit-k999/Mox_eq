@@ -517,10 +517,14 @@ fun Knob(value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float)
     val f = ((value - range.start) / span).coerceIn(0f, 1f)
     val shown by animateFloatAsState(f, tween(lk.ms(90)), label = "mox-knob")
     val of = ((origin - range.start) / span).coerceIn(0f, 1f)
+    val needle = if (turning) ((live - range.start) / span).coerceIn(0f, 1f) else shown
     val density = androidx.compose.ui.platform.LocalDensity.current
     val vctx = androidx.compose.ui.platform.LocalContext.current
     var acc by remember { mutableFloatStateOf(value) }
     var turning by remember { mutableStateOf(false) }
+    var live by remember { mutableFloatStateOf(value) }
+    var dirty by remember { mutableStateOf(false) }
+    var sentAt by remember { mutableLongStateOf(0L) }
     // How far the straight-line reading has moved the value while the path was not yet known to be a circle.
     var loose by remember { mutableFloatStateOf(0f) }
     var side by remember { mutableFloatStateOf(1f) }
@@ -533,7 +537,8 @@ fun Knob(value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float)
             .semantics { contentDescription = label; stateDescription = text; progressBarRangeInfo = ProgressBarRangeInfo(value, range)
                 setProgress { cb(magneticSnap(it.coerceIn(range.start, range.endInclusive), range, origin, step)); true } }
             .pointerInput(Unit) { detectTapGestures(onDoubleTap = { cb(reset) }) }
-            .holdDrag(2, range, step, { acc = cur; loose = 0f; turning = true; gesture.reset() }, { turning = false; Adjust.label = null }) { pos, d ->
+            .holdDrag(2, range, step, { acc = cur; live = cur; dirty = false; loose = 0f; turning = true; gesture.reset() },
+                { if (dirty) cb(live); dirty = false; turning = false; Adjust.label = null }) { pos, d ->
                 val centre = Offset(side / 2f, side / 2f)
                 val turned = gesture.turn(pos, d, centre, with(density) { 4.dp.toPx() })
                 // A round path follows the finger's angle one to one; a straight one goes by distance.
@@ -544,8 +549,12 @@ fun Knob(value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float)
                 acc = (acc + delta).coerceIn(range.start, range.endInclusive)
                 loose = if (turned == null) loose + (acc - was) else 0f
                 val next = magneticSnap(acc, range, origin, step)
-                if (((next - range.start) / span * 20).toInt() != ((cur - range.start) / span * 20).toInt()) dev.mox.eq.core.Haptics.tick(vctx)
-                cb(next)
+                if (((next - range.start) / span * 20).toInt() != ((live - range.start) / span * 20).toInt()) dev.mox.eq.core.Haptics.tick(vctx)
+                if (next != live) {
+                    live = next; dirty = true
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if (now - sentAt >= 40) { sentAt = now; dirty = false; cb(next) }
+                }
             }) {
             val r = this.size.minDimension / 2; val ctr = center
             val a0 = 135f; val sweep = 270f
@@ -555,23 +564,23 @@ fun Knob(value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float)
                 val tl = Offset(ctr.x - ring, ctr.y - ring); val box = Size(ring * 2, ring * 2)
                 drawCircle(Brush.radialGradient(listOf(Color.Transparent, lk.accent.copy(alpha = .34f), Color.Transparent), ctr, r * 1.5f), r * 1.5f, ctr)
                 drawArc(lk.text.copy(alpha = .16f), a0, sweep, false, tl, box, style = Stroke(4.dp.toPx(), cap = StrokeCap.Round))
-                drawArc(lk.accent, a0 + of * sweep, (shown - of) * sweep, false, tl, box, style = Stroke(4.dp.toPx(), cap = StrokeCap.Round))
-                val tip = (a0 + shown * sweep) * PI.toFloat() / 180f
+                drawArc(lk.accent, a0 + of * sweep, (needle - of) * sweep, false, tl, box, style = Stroke(4.dp.toPx(), cap = StrokeCap.Round))
+                val tip = (a0 + needle * sweep) * PI.toFloat() / 180f
                 drawCircle(Color.White, 5.dp.toPx(), Offset(ctr.x + cos(tip) * ring, ctr.y + sin(tip) * ring))
             }
-            val ang = (a0 + shown * sweep) * PI.toFloat() / 180f
+            val ang = (a0 + needle * sweep) * PI.toFloat() / 180f
             fun on(rad: Float, a: Float = ang) = Offset(ctr.x + cos(a) * rad, ctr.y + sin(a) * rad)
             val arcTL = Offset(ctr.x - r + 3.dp.toPx(), ctr.y - r + 3.dp.toPx()); val arcS = Size((r - 3.dp.toPx()) * 2, (r - 3.dp.toPx()) * 2)
             when (if (Prefs.knobStyle < 0) lk.spec.knob else Prefs.knobStyle) {
                 Style.SWISS -> {
                     drawArc(lk.line, a0, sweep, false, arcTL, arcS, style = Stroke(1.5.dp.toPx()))
-                    drawArc(lk.text, a0 + of * sweep, (shown - of) * sweep, false, arcTL, arcS, style = Stroke(3.dp.toPx()))
+                    drawArc(lk.text, a0 + of * sweep, (needle - of) * sweep, false, arcTL, arcS, style = Stroke(3.dp.toPx()))
                     drawLine(lk.accent, ctr, on(r - 3.dp.toPx()), 3.dp.toPx())
                     drawCircle(lk.text, 3.dp.toPx(), ctr)
                 }
                 Style.SKEUO -> {
                     for (i in 0..10) { val a = (a0 + i * 27f) * PI.toFloat() / 180f
-                        drawLine(if (i / 10f <= shown) lk.accent else lk.muted, on(r - 1.dp.toPx(), a), on(r - 5.dp.toPx(), a), 1.5.dp.toPx()) }
+                        drawLine(if (i / 10f <= needle) lk.accent else lk.muted, on(r - 1.dp.toPx(), a), on(r - 5.dp.toPx(), a), 1.5.dp.toPx()) }
                     val kr = r - 9.dp.toPx()
                     drawCircle(Color.Black.copy(alpha = .45f), kr, ctr + Offset(0f, 3.dp.toPx()))
                     drawCircle(Brush.sweepGradient(listOf(Color(0xFFE9EAEC), Color(0xFF8A8E95), Color(0xFFDADCE0), Color(0xFF777B82), Color(0xFFE9EAEC)), ctr), kr, ctr)
@@ -581,7 +590,7 @@ fun Knob(value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float)
                 }
                 Style.GRAPHITE -> {
                     val n = 21
-                    for (i in 0 until n) { val t = i / (n - 1f); val lit = t in minOf(of, shown)..maxOf(of, shown)
+                    for (i in 0 until n) { val t = i / (n - 1f); val lit = t in minOf(of, needle)..maxOf(of, needle)
                         drawArc(if (lit) lk.accent else lk.line, a0 + t * sweep - 4f, 8f, false, arcTL, arcS, style = Stroke(4.dp.toPx())) }
                     val kr = r - 11.dp.toPx()
                     drawCircle(lk.panel.darker(.25f), kr, ctr); drawCircle(lk.line, kr, ctr, style = Stroke(1.dp.toPx()))
@@ -590,8 +599,8 @@ fun Knob(value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float)
                 Style.MOX -> {
                     val pink = Color(0xFFFF5CC8)
                     drawArc(lk.text.copy(alpha = .08f), a0, sweep, false, arcTL, arcS, style = Stroke(8.dp.toPx(), cap = StrokeCap.Round))
-                    drawArc(lk.accent.copy(alpha = .25f), a0 + of * sweep, (shown - of) * sweep, false, arcTL, arcS, style = Stroke(13.dp.toPx(), cap = StrokeCap.Round))
-                    drawArc(Brush.linearGradient(listOf(lk.accent, pink)), a0 + of * sweep, (shown - of) * sweep, false, arcTL, arcS, style = Stroke(6.dp.toPx(), cap = StrokeCap.Round))
+                    drawArc(lk.accent.copy(alpha = .25f), a0 + of * sweep, (needle - of) * sweep, false, arcTL, arcS, style = Stroke(13.dp.toPx(), cap = StrokeCap.Round))
+                    drawArc(Brush.linearGradient(listOf(lk.accent, pink)), a0 + of * sweep, (needle - of) * sweep, false, arcTL, arcS, style = Stroke(6.dp.toPx(), cap = StrokeCap.Round))
                     val kr = r - 12.dp.toPx()
                     drawCircle(Brush.radialGradient(listOf(Color(0xFF2A2740), Color(0xFF0B0A12)), ctr - Offset(0f, kr * .35f), kr * 1.4f), kr, ctr)
                     drawCircle(Brush.sweepGradient(listOf(lk.accent.copy(alpha = .7f), pink.copy(alpha = .15f), lk.accent.copy(alpha = .7f)), ctr), kr, ctr, style = Stroke(1.5.dp.toPx()))
@@ -600,7 +609,7 @@ fun Knob(value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float)
                 }
                 else -> {
                     drawArc(lk.text.copy(alpha = .14f), a0, sweep, false, arcTL, arcS, style = Stroke(6.dp.toPx(), cap = StrokeCap.Round))
-                    drawArc(lk.accent, a0 + of * sweep, (shown - of) * sweep, false, arcTL, arcS, style = Stroke(6.dp.toPx(), cap = StrokeCap.Round))
+                    drawArc(lk.accent, a0 + of * sweep, (needle - of) * sweep, false, arcTL, arcS, style = Stroke(6.dp.toPx(), cap = StrokeCap.Round))
                     val kr = r - 11.dp.toPx()
                     drawCircle(Brush.verticalGradient(listOf(Color.White.copy(alpha = .35f), Color.White.copy(alpha = .06f)), ctr.y - kr, ctr.y + kr), kr, ctr)
                     drawCircle(Color.White.copy(alpha = .4f), kr, ctr, style = Stroke(1f))

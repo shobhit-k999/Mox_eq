@@ -230,7 +230,7 @@ fun CorrelationMeter(modifier: Modifier = Modifier) {
     }
 }
 
-val GRAPH_GUTTER = 26.dp
+val GRAPH_GUTTER = 23.dp
 
 /** The response graph with a finger pencil: draw a shape across it and the bands are set to follow it. */
 @Composable
