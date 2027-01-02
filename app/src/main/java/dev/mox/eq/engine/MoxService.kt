@@ -25,6 +25,7 @@ import dev.mox.eq.core.Profiles
 const val ACT_POWER = "dev.mox.eq.action.POWER"
 const val ACT_NEXT = "dev.mox.eq.action.NEXT"
 const val ACT_PREV = "dev.mox.eq.action.PREV"
+const val ACT_REPOST = "dev.mox.eq.action.REPOST"
 
 /** Steps through favourite presets (or all presets when there are no favourites). */
 fun stepPreset(dir: Int) {
@@ -63,6 +64,8 @@ class MoxService : Service() {
             ctx.getSystemService(NotificationManager::class.java)
                 .createNotificationChannel(NotificationChannel("status", "Status and quick controls", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
             val b = Notification.Builder(ctx, "status").setSmallIcon(R.drawable.ic_mox).setOngoing(true).setOnlyAlertOnce(true)
+                // Android 14 lets people swipe away ongoing notifications; this puts it straight back.
+                .setDeleteIntent(pi(ctx, ACT_REPOST, 4))
                 .setContentTitle(if (AudioState.on) AudioState.presetName else "Processing off")
                 .setContentText(Profiles.routeName + " · " + AudioState.status)
                 .setContentIntent(PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
@@ -73,6 +76,12 @@ class MoxService : Service() {
                 b.addAction(Notification.Action.Builder(ic, "Next", pi(ctx, ACT_NEXT, 3)).build())
             }
             return b.build()
+        }
+
+        fun repost(ctx: Context) {
+            if (live == null || !AudioState.on || !Prefs.keepService) return
+            try { ctx.getSystemService(NotificationManager::class.java).notify(1, build(ctx)) }
+            catch (e: Exception) { AppLog.add(1, "Notification could not be restored: ${e.message}", "SYS") }
         }
 
         /** Starts, updates or stops the service so it matches the current state. Cheap to call often. */
@@ -99,6 +108,7 @@ class ActionReceiver : BroadcastReceiver() {
             ACT_POWER -> AudioState.setPower(!AudioState.on)
             ACT_NEXT -> stepPreset(1)
             ACT_PREV -> stepPreset(-1)
+            ACT_REPOST -> MoxService.repost(c)
         }
     }
 }

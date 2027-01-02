@@ -54,9 +54,6 @@ class VizData {
     private var kickHit = 0f; private var snareHit = 0f; private var hatHit = 0f
     /** Slowly follows how loud the music is; sets the brightness of the whole picture. */
     var glow = .6f
-    /** Push from the last kick: rises in a few frames, then springs back. */
-    var punch = 0f
-    private var punchSpeed = 0f; private var sinceKick = 1f; private var softBeat = 0f
     /** Row 0 spectrum, row 1 waveform, rows 2..33 recent history. Read by the shaders. */
     val pixels = IntArray(64 * 34)
 
@@ -85,24 +82,12 @@ class VizData {
         val decay = dt * 2.5f
         kickHit = max(0f, kickHit - decay); snareHit = max(0f, snareHit - decay); hatHit = max(0f, hatHit - decay)
         if (live) {
-            sinceKick += dt
-            if (rises[0] > usual[0] * 1.4f + .008f && sinceKick > .17f) {
-                sinceKick = 0f; kickHit = 1f
-                punchSpeed += 34f * ((rises[0] - usual[0]) * 12f).coerceIn(.6f, 1f)
-            }
+            if (rises[0] > usual[0] * 1.7f + .012f) kickHit = 1f
             if (rises[1] > usual[1] * 1.6f + .010f) snareHit = 1f
             if (rises[2] > usual[2] * 1.6f + .008f) hatHit = 1f
         }
         fun glide(now: Float, to: Float) = now + (to - now) * min(1f, dt * if (to > now) 9f else 3f)
-        softBeat = glide(softBeat, kickHit * .8f); snare = glide(snare, snareHit * .7f); hat = glide(hat, hatHit * .6f)
-        // Small steps keep the spring stable even when a frame arrives late.
-        repeat(4) {
-            val step = min(dt, .05f) / 4f
-            punchSpeed += (-260f * punch - 22f * punchSpeed) * step
-            punch += punchSpeed * step
-        }
-        punch = punch.coerceIn(-.3f, 1.1f)
-        beat = max(softBeat, punch.coerceAtMost(1f))
+        beat = glide(beat, kickHit * .8f); snare = glide(snare, snareHit * .7f); hat = glide(hat, hatHit * .6f)
         for (k in 0 until 3) usual[k] += (rises[k] - usual[k]) * min(1f, dt * 2.5f)
         var low = 0f; var top = 0f
         for (i in 0 until 10) { low += level[i]; top = max(top, level[i]) }
@@ -220,10 +205,9 @@ internal class Painter {
                 val b = list[k] ?: continue
                 if (b.n == 0) continue
                 val strength = k % 4; val size = k / 4 % 4; val colour = k / 16
-                val alpha = (strengths[strength] * (if (size == 3) faint else 1f) * .95f).coerceAtMost(1f)
+                val alpha = (strengths[strength] * (if (size == 3) faint else 1f) * (1.2f + .55f * snare)).coerceAtMost(1f)
                 paint.color = colours[colour]; paint.alpha = (alpha * 255f).toInt()
-                // Dots thinner than two pixels sparkle as they move.
-                paint.strokeWidth = max(sizes[size] * scale, if (isLine) 1f else 2f)
+                paint.strokeWidth = sizes[size] * scale * (1f + .4f * snare)
                 if (isLine) canvas.drawLines(b.a, 0, b.n, paint) else canvas.drawPoints(b.a, 0, b.n, paint)
                 b.n = 0
             }
@@ -297,7 +281,7 @@ private fun Painter.particleWaves() {
 private fun Painter.spikeHalo() {
     var cx = F(W) * 0.5f
     var cy = F(H) * 0.66f
-    var rx = F(W) * 0.27f * (1f + 0.10f * beat)
+    var rx = F(W) * 0.27f * (1f + 0.07f * beat)
     var ry = rx * 0.30f
     var base_hue = 76f + 40f * sin(time * 0.11f)
     for (ring in 0 until 46) {
@@ -320,16 +304,14 @@ private fun Painter.spikeHalo() {
         var k = ab(fr(t * 2f) * 2f - 1f)
         var level = sp(k * 0.9f) * (0.55f + 0.45f * rnd(i))
         var depth = 0.68f + 0.32f * sin(a)
-        // Many spikes overlap at the two ends of the ring, so each is drawn fainter there.
-        val open = 0.45f + 0.55f * ab(sin(a))
-        var h = level * level * sqrt(level) * F(H) * 0.46f * depth * (1f + 0.5f * beat) + 3f
+        var h = level * level * sqrt(level) * F(H) * 0.46f * depth * (1f + 0.2f * beat) + 3f
         var x = cx + cos(a) * rx
         var y = cy + sin(a) * ry
         var tone = base_hue + 30f * level - 12f
-       seg(x, y, x, y - h, tone, 0, depth * open)
-       seg(x, y, x, y - h * 0.4f, tone, 1, depth * 0.7f * open)
+       seg(x, y, x, y - h, tone, 0, depth)
+       seg(x, y, x, y - h * 0.4f, tone, 1, depth * 0.7f)
        seg(x, y, x, y + h * 0.22f, tone, 0, 0.25f)
-        pt(x, y - h, tone, 0, depth * open)
+        pt(x, y - h, -1f, 0, depth)
         if (i % 4 == 0) { pt(x, y - h, tone, 3, depth); pt(x, y - h - F(H) * 0.03f * rnd(i + 7) - level * F(H) * 0.05f, tone, 0, depth * 0.7f) }
        seg(x, y, cx + cos(a + TAU / 760f) * rx, cy + sin(a + TAU / 760f) * ry, tone, 2, depth)
     }
@@ -347,12 +329,12 @@ private fun Painter.soundRipple() {
             var a = TAU * F(i) / F(count)
             var arm = sin(a * 3f + q * 24f - travel * 2.4f)
             var fine = sin(a * 11f - q * 40f + time * 1.6f)
-            var height = (arm * (0.045f + 0.11f * level * level) + fine * 0.012f * (1f + high)) * (1f - 0.3f * q) * (1f + 1.1f * beat * (1f - q))
+            var height = (arm * (0.045f + 0.11f * level * level) + fine * 0.012f * (1f + high)) * (1f - 0.3f * q) * (1f + 0.6f * beat * (1f - q))
             var x = cx + cos(a) * q * F(W) * 0.62f
             var y = cy + sin(a) * q * F(H) * 0.56f - height * F(H) * (0.6f + q)
             var depth = 0.55f + 0.45f * sin(a)
             var tone = 196f + 80f * arm * level + 70f * q
-            var shine = cl(0.30f + arm * 0.5f + level * 0.4f) * (1f - 0.75f * mx(q - 0.6f, 0f) / 0.4f)
+            var shine = cl(0.30f + arm * 0.5f + level * 0.4f)
             pt(x, y, tone, pickInt(arm > 0.75f, 1f, 0f), shine * (0.45f + 0.55f * depth))
             if (arm > 0.9f && i % 5 == 0) { pt(x, y, tone, 3, 1f) }
             if (i % 3 == 0 && arm > 0.2f) { seg(x, y, x, y + height * F(H) * 0.8f, tone, 0, 0.3f) }
@@ -638,7 +620,7 @@ private fun paintShader(shader: RuntimeShader, data: VizData, bitmap: Bitmap, wi
 private class Stage {
     private val scene = RenderNode("visual")
     private val halo = RenderNode("bloom")
-    private val copy = Paint().apply { blendMode = BlendMode.PLUS; alpha = 105 }
+    private val copy = Paint().apply { blendMode = BlendMode.PLUS }
 
     fun draw(target: android.graphics.Canvas, width: Int, height: Int, detail: Float, bloom: Boolean, content: (android.graphics.Canvas, Int, Int) -> Unit) {
         val w = (width * detail).toInt().coerceAtLeast(2); val h = (height * detail).toInt().coerceAtLeast(2)
@@ -697,14 +679,11 @@ fun VisualStage(modifier: Modifier = Modifier) {
         val scene = viz.scene ?: VISUALS[0].scene
         val content: (android.graphics.Canvas, Int, Int) -> Unit = { c, w, h ->
             c.drawColor(android.graphics.Color.BLACK)
-            val zoom = 1f + .06f * data.punch
-            c.save(); c.scale(zoom, zoom, w / 2f, h / 2f)
             if (Build.VERSION.SDK_INT >= 33 && shader != null && paintShader(shader, data, bitmap, w.toFloat(), h.toFloat())) {
                 c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply { this.shader = fx })
             } else if (scene != null) {
                 painter.begin(c, w, h, data); painter.scene(); painter.flush()
             }
-            c.restore()
             // Quiet passages dim the picture, loud ones light it fully.
             c.drawColor(android.graphics.Color.argb((120 * (1f - data.glow)).toInt().coerceIn(0, 120), 0, 0, 0))
         }
